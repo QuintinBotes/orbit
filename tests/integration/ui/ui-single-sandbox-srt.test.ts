@@ -109,7 +109,7 @@ describe.skipIf(!ready)(ready ? 'browser journeys of the demo app under the real
     const result = await runUi(srt);
     const summary = result.journeys.map((j) => `${j.id} ${j.status} ${j.error?.message.split('\n')[0] ?? ''}`).join('\n');
     expect(result.checks).toHaveLength(1);
-    expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: [UI_SINGLE_SANDBOX], srtVersion: '0.0.78', reportFound: true });
+    expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: [UI_SINGLE_SANDBOX], srtVersion: '0.0.83', reportFound: true });
     expect(result.journeys, `${result.reasons.join('\n')}\n${summary}`).toHaveLength(8);
     const visual = result.journeys.filter((j) => j.file.endsWith('visual.spec.ts'));
     const functional = result.journeys.filter((j) => !j.file.endsWith('visual.spec.ts'));

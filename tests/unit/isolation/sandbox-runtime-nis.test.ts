@@ -27,7 +27,7 @@ function host(opts: { version?: string } = {}) {
   const r = t.root;
   const pkg = join(r, 'lib', 'node_modules', '@anthropic-ai', 'sandbox-runtime');
   const cli = writeExecutable(join(pkg, 'dist', 'cli.js'), 'exit 0');
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/sandbox-runtime', version: opts.version ?? '0.0.78' }));
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/sandbox-runtime', version: opts.version ?? '0.0.83' }));
   mkdirSync(join(r, 'bin'));
   const srt = join(r, 'bin', 'srt');
   symlinkSync(cli, srt);
@@ -93,7 +93,7 @@ describe('wrap with nisDomainName on macOS', () => {
   // The rule only lets .NET's HTTP clients start; without it the command runs as srt alone would run it. So an srt the
   // preload was not verified against does not stop the command, as it stops a browser run: it runs without the rule.
   it('runs srt as it is, saying the rule was not added, with an srt the preload was not verified against', () => {
-    const h = host({ version: '0.0.79' });
+    const h = host({ version: '0.0.84' });
     const w = wrap(h, { nisDomainName: true });
     expect(w.argv[0]).toBe(h.srt);
     expect(w.adjustments).toEqual([]);
@@ -127,7 +127,7 @@ describe('wrap of a .NET process on macOS: IPv4 sockets', () => {
   it('sets DOTNET_SYSTEM_NET_DISABLEIPV6=1 for the process, with or without the NIS rule', () => {
     expect(DOTNET_IPV4_ENV).toEqual({ DOTNET_SYSTEM_NET_DISABLEIPV6: '1' });
     expect(wrap(host(), { nisDomainName: true }).env).toMatchObject(DOTNET_IPV4_ENV);
-    expect(wrap(host({ version: '0.0.79' }), { nisDomainName: true }).env).toMatchObject(DOTNET_IPV4_ENV);
+    expect(wrap(host({ version: '0.0.84' }), { nisDomainName: true }).env).toMatchObject(DOTNET_IPV4_ENV);
   });
 
   it('keeps the value the command sets itself', () => {
@@ -148,7 +148,7 @@ describe('wrap of a .NET process on macOS: the polling file watcher', () => {
   it('sets DOTNET_USE_POLLING_FILE_WATCHER=1 for the process, with or without the NIS rule', () => {
     expect(DOTNET_POLLING_WATCHER_ENV).toEqual({ DOTNET_USE_POLLING_FILE_WATCHER: '1' });
     expect(wrap(host(), { nisDomainName: true }).env).toMatchObject(DOTNET_POLLING_WATCHER_ENV);
-    expect(wrap(host({ version: '0.0.79' }), { nisDomainName: true }).env).toMatchObject(DOTNET_POLLING_WATCHER_ENV);
+    expect(wrap(host({ version: '0.0.84' }), { nisDomainName: true }).env).toMatchObject(DOTNET_POLLING_WATCHER_ENV);
   });
 
   it('keeps the value the command sets itself', () => {

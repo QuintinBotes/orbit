@@ -588,7 +588,7 @@ describe('isolation', () => {
 
   it("names the AppArmor change when Ubuntu's bwrap-userns-restrict profile stops the sandbox (#181)", async () => {
     const w = world();
-    hooks.isolation = () => fakeIsolation('sandbox-runtime', false, "srt 0.0.78 could not start a sandboxed command (exit 1: apply-seccomp: ...); AppArmor's bwrap-userns-restrict profile, the default on Ubuntu 26.04, leaves ...");
+    hooks.isolation = () => fakeIsolation('sandbox-runtime', false, "srt 0.0.83 could not start a sandboxed command (exit 1: apply-seccomp: ...); AppArmor's bwrap-userns-restrict profile, the default on Ubuntu 26.04, leaves ...");
     const c = await doctor(w, { config: cfg((x) => (x.isolation.provider = 'sandbox-runtime')) });
     expect(c.isolation).toMatchObject({ status: 'fail', summary: expect.stringContaining('bwrap-userns-restrict') });
     // The commands the CI job "sandbox (ubuntu-26.04, stock AppArmor)" applies before it runs the sandbox tests.

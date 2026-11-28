@@ -76,7 +76,7 @@ function srtLike(info: { rules: boolean; srtVersion: string | null; verified: bo
   return { provider: provider as IsolationProvider, profiles };
 }
 
-const verified = { rules: true, srtVersion: '0.0.78', verified: true, detail: 'srt 0.0.78 is the version the Chromium preload was verified against' };
+const verified = { rules: true, srtVersion: '0.0.83', verified: true, detail: 'srt 0.0.83 is the version the Chromium preload was verified against' };
 
 /** What a real headless shell prints for --dump-dom: the page after its script ran, so the nonce joined. */
 function rendered(argv: string[]): string {
@@ -94,7 +94,7 @@ describe('browserIsolationCheck', () => {
     const seen: string[][] = [];
     const launch: BrowserLaunch = async (argv) => (seen.push(argv), { exitCode: 0, output: rendered(argv) });
     const c = await browserIsolationCheck({ wanted: true, provider: s.provider, available: true, repo: f.repo, env: f.env, homeDir: f.home, launch });
-    expect(c).toMatchObject({ id: 'ui.browser-isolation', area: 'ui', status: 'pass', summary: 'Chromium starts under srt 0.0.78 with the two Mach rendezvous rules' });
+    expect(c).toMatchObject({ id: 'ui.browser-isolation', area: 'ui', status: 'pass', summary: 'Chromium starts under srt 0.0.83 with the two Mach rendezvous rules' });
     expect(c.details).toContain(verified.detail);
     expect(c.details).toContain(`limitation: ${CHROMIUM_MACH_RENDEZVOUS_LIMITATION}`);
     expect(s.profiles).toHaveLength(1);
@@ -139,7 +139,7 @@ describe('browserIsolationCheck', () => {
     const f = fixture();
     const launch: BrowserLaunch = async () => ({ exitCode: 1, output: 'FATAL bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.1: Permission denied (1100)' });
     const c = await browserIsolationCheck({ wanted: true, provider: srtLike(verified).provider, available: true, repo: f.repo, env: f.env, homeDir: f.home, launch });
-    expect(c).toMatchObject({ status: 'fail', summary: expect.stringMatching(/^headless Chromium did not start under srt 0\.0\.78 \(exit 1\): FATAL bootstrap_check_in/) });
+    expect(c).toMatchObject({ status: 'fail', summary: expect.stringMatching(/^headless Chromium did not start under srt 0\.0\.83 \(exit 1\): FATAL bootstrap_check_in/) });
     const timedOut = await browserIsolationCheck({ wanted: true, provider: srtLike(verified).provider, available: true, repo: f.repo, env: f.env, homeDir: f.home, launch: async () => ({ exitCode: null, output: '' }) });
     expect(timedOut).toMatchObject({ status: 'fail', summary: expect.stringMatching(/\(exit timeout\): \(no output\)/) });
     const thrown = await browserIsolationCheck({ wanted: true, provider: srtLike(verified).provider, available: true, repo: f.repo, env: f.env, homeDir: f.home, launch: async () => { throw new Error('spawn failed'); } });
@@ -148,10 +148,10 @@ describe('browserIsolationCheck', () => {
 
   it('fails on macOS for an srt that is not the verified version, without launching anything', async () => {
     const f = fixture();
-    const s = srtLike({ rules: true, srtVersion: '0.0.80', verified: false, detail: 'srt 0.0.80 is not 0.0.78, the version the Chromium preload was verified against' });
+    const s = srtLike({ rules: true, srtVersion: '0.0.80', verified: false, detail: 'srt 0.0.80 is not 0.0.83, the version the Chromium preload was verified against' });
     let launched = false;
     const c = await browserIsolationCheck({ wanted: true, provider: s.provider, available: true, repo: f.repo, env: f.env, homeDir: f.home, launch: async () => ((launched = true), { exitCode: 0, output: '' }) });
-    expect(c).toMatchObject({ status: 'fail', summary: expect.stringMatching(/browser checks are refused/), missing: 'srt 0.0.78 (@anthropic-ai/sandbox-runtime)' });
+    expect(c).toMatchObject({ status: 'fail', summary: expect.stringMatching(/browser checks are refused/), missing: 'srt 0.0.83 (@anthropic-ai/sandbox-runtime)' });
     expect(launched).toBe(false);
   });
 

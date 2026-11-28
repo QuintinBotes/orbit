@@ -667,7 +667,7 @@ describe('collectAttachments: the cases the main tests leave', () => {
 const FATAL = '[pid=73671][err] [1005/200336.908127:FATAL:base/apple/mach_port_rendezvous_mac.cc:159] Check failed: kr == KERN_SUCCESS. bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.73671: Permission denied (1100)';
 const launchFailed = (title: string, logs: string): PwTest => failed(title, { results: [{ status: 'failed', duration: 10, retry: 0, error: { message: `Error: browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n${logs}` } }] });
 
-function srtLikePlaywright(scenario: (c: RunContext) => Scenario, wrapExtra: Partial<WrappedCommand> = { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.78', limitations: ['srt limitation', 'chromium limitation'] }, kind: IsolationProvider['kind'] = 'sandbox-runtime') {
+function srtLikePlaywright(scenario: (c: RunContext) => Scenario, wrapExtra: Partial<WrappedCommand> = { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.83', limitations: ['srt limitation', 'chromium limitation'] }, kind: IsolationProvider['kind'] = 'sandbox-runtime') {
   const fake = fakePlaywright(scenario);
   const profiles: { ui: boolean; profile: SandboxProfile }[] = [];
   const provider: IsolationProvider = {
@@ -703,8 +703,8 @@ describe('browsers under sandbox-runtime', () => {
     const s = srtLikePlaywright(() => ({ report: report([ok('x')]) }));
     const result = await runUiChecks(input(p(), candidate(), s.provider));
     expect(result.verdict).toBe('PASS');
-    expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: ['chromium-mach-rendezvous'], srtVersion: '0.0.78', isolationLimitations: ['srt limitation', 'chromium limitation'] });
-    expect(result.unverified).toContain(`check ui-journeys ran its browser under sandbox-runtime 0.0.78 with the isolation adjustment chromium-mach-rendezvous: ${CHROMIUM_MACH_RENDEZVOUS_LIMITATION}`);
+    expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: ['chromium-mach-rendezvous'], srtVersion: '0.0.83', isolationLimitations: ['srt limitation', 'chromium limitation'] });
+    expect(result.unverified).toContain(`check ui-journeys ran its browser under sandbox-runtime 0.0.83 with the isolation adjustment chromium-mach-rendezvous: ${CHROMIUM_MACH_RENDEZVOUS_LIMITATION}`);
     expect(result.limitations).toContain(CHROMIUM_MACH_RENDEZVOUS_LIMITATION);
     const plain = srtLikePlaywright(() => ({ report: report([ok('x')]) }), {}, 'none');
     const r2 = await runUiChecks(input(p(), candidate(() => put(repo, 'src/app.js', 'export const a = 9;\n')), plain.provider));
@@ -734,7 +734,7 @@ describe('browsers under sandbox-runtime', () => {
 
   it('is an environment ERROR when the srt preload recorded its refusal (exit 97), and an ordinary one without that record', async () => {
     const line = 'the profile does not hold (allow process-exec) exactly once, on a line of its own';
-    const refused = srtLikePlaywright(() => ({ exitCode: 97, stderr: `orbit srt-chromium-preload: ${line}; refusing to start the sandbox (exit 97)` }), { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.78', limitations: [], preloadRefusal: () => line });
+    const refused = srtLikePlaywright(() => ({ exitCode: 97, stderr: `orbit srt-chromium-preload: ${line}; refusing to start the sandbox (exit 97)` }), { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.83', limitations: [], preloadRefusal: () => line });
     const r = await runUiChecks(input(p(), candidate(), refused.provider, { platform: 'darwin' }));
     expect(r.verdict).toBe('ERROR');
     expect(r.notExecuted[0]?.environment).toBe(`the srt preload refused srt's sandbox command (exit 97): ${line}`);
@@ -746,7 +746,7 @@ describe('browsers under sandbox-runtime', () => {
 
   it('does not take the repository\'s own exit 97, or a preload line it printed, for a preload refusal', async () => {
     // srt passes the command's exit code through, so a globalSetup that exits 97 looks the same from outside.
-    const forged = srtLikePlaywright(() => ({ exitCode: 97, stderr: 'orbit srt-chromium-preload: srt started a second sandbox; refusing to start the sandbox (exit 97)' }), { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.78', limitations: [], preloadRefusal: () => null });
+    const forged = srtLikePlaywright(() => ({ exitCode: 97, stderr: 'orbit srt-chromium-preload: srt started a second sandbox; refusing to start the sandbox (exit 97)' }), { adjustments: ['chromium-mach-rendezvous'], runtimeVersion: '0.0.83', limitations: [], preloadRefusal: () => null });
     const r = await runUiChecks(input(p(), candidate(), forged.provider, { platform: 'darwin' }));
     expect(r.verdict).toBe('ERROR');
     expect(r.notExecuted).toHaveLength(1);

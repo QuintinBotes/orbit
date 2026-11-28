@@ -15,7 +15,7 @@
 // Plain JavaScript with no dependencies, so it runs before srt and is shipped next to plugin/dist/orbit.mjs as it is.
 // The rules are constants; nothing is read from the environment, from its URL only which sets of constants to add, and
 // from the arguments only the path of srt's settings file, to record a refusal beside it (Orbit's own directory, which
-// the sandbox can neither read nor write). Every shape of command it was not verified against (srt 0.0.78), and every
+// the sandbox can neither read nor write). Every shape of command it was not verified against (srt 0.0.83), and every
 // set it does not know, is refused with exit 97, before a sandbox starts, so a changed srt fails closed instead of
 // running unpatched or patched in the wrong place.
 import childProcess from 'node:child_process';
@@ -64,20 +64,20 @@ export function rulesFor(url) {
 
 const MARKER = '(allow process-exec)';
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
-// srt 0.0.78 quote(): inside a single-quoted word an apostrophe is written as '"'"' (close, quoted ', reopen).
+// srt 0.0.83 quote(): inside a single-quoted word an apostrophe is written as '"'"' (close, quoted ', reopen).
 const QUOTED_APOSTROPHE = `"'"'`;
 
 function count(haystack, needle) {
   return haystack.split(needle).length - 1;
 }
 
-/** srt 0.0.78 quote() of a word that needs quoting. */
+/** srt 0.0.83 quote() of a word that needs quoting. */
 function quoteWord(text) {
   return `'${text.replace(/'/g, `'${QUOTED_APOSTROPHE}`)}'`;
 }
 
 /**
- * The words of a command srt 0.0.78 quote() wrote: separated by one space, each bare (no quote in it) or single-quoted
+ * The words of a command srt 0.0.83 quote() wrote: separated by one space, each bare (no quote in it) or single-quoted
  * with apostrophes spelled '"'"'. Each word has its offsets in the command, its value, and whether it was quoted.
  */
 function wordsOf(command) {
