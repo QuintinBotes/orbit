@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import playwrightPackage from '@playwright/test/package.json' with { type: 'json' };
 import { loadConfig } from '../../../src/policy/index.ts';
 import { queryReports } from '../../../examples/demo-app/src/reports/query.ts';
 import { chromiumAvailable, copyExample, ensureBaselines, EXAMPLE_DIR, ORBIT_ROOT, GOALS_DIR, installDependencies, runExampleChecks, type InstallMethod } from '../../../scripts/demo/lib/example.ts';
@@ -62,6 +63,7 @@ describe('the example as committed', () => {
     const lock = JSON.parse(readFileSync(join(EXAMPLE_DIR, 'package-lock.json'), 'utf8')) as { lockfileVersion: number; packages: Record<string, { version?: string; devDependencies?: Record<string, string> }> };
     expect(pkg.dependencies).toBeUndefined();
     expect(Object.values(pkg.devDependencies).every((v) => /^\d+\.\d+\.\d+$/.test(v))).toBe(true);
+    expect(pkg.devDependencies['@playwright/test']).toBe(playwrightPackage.version);
     expect(lock.lockfileVersion).toBe(3);
     expect(lock.packages['']?.devDependencies).toEqual(pkg.devDependencies);
     for (const [name, version] of Object.entries(pkg.devDependencies)) expect(lock.packages[`node_modules/${name}`]?.version).toBe(version);

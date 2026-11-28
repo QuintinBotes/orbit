@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fingerprintOf, renderUiFailureBrief, uiFailureBrief } from '../../../src/ui/brief.ts';
+import playwrightPackage from '@playwright/test/package.json' with { type: 'json' };
 import { toEvidenceUi } from '../../../src/ui/runner.ts';
 import { candidateAt, commitAll, freePort, harness, makeUiRepo, runUi, writeFile, type UiRepo } from './helpers.ts';
 import { skipWithoutChromium } from '../../support/chromium.ts';
@@ -32,7 +33,7 @@ describe('journeys against the fixture application', () => {
     expect(r.stats).toMatchObject({ passed: 10, failed: 0, skipped: 0 });
     expect(r.journeys.map((j) => j.project).sort()).toEqual(['desktop', 'desktop', 'desktop', 'desktop', 'desktop', 'mobile', 'mobile', 'mobile', 'mobile', 'mobile']);
     // Evidence is bound to the candidate, the browser actually used, both viewports and the configuration.
-    expect(r.binding).toMatchObject({ candidateId: cand.id, treeHash: cand.treeHash, commitSha: cand.commitSha, baseUrl: h.baseUrl, playwrightVersion: '1.63.0' });
+    expect(r.binding).toMatchObject({ candidateId: cand.id, treeHash: cand.treeHash, commitSha: cand.commitSha, baseUrl: h.baseUrl, playwrightVersion: playwrightPackage.version });
     expect(r.binding.checkConfigHash).toMatch(/^sha256:/);
     expect(r.binding.policyHash).toMatch(/^sha256:/);
     expect(r.binding.browsers[0]).toMatchObject({ name: 'chromium' });
