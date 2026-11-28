@@ -113,6 +113,8 @@ export interface RunnerContext {
    * or the missing program may have been fixed since, which the recorded result cannot show.
    */
   setAside?: ReadonlySet<string>;
+  /** A no-change repair may retry exactly these failed attempt IDs once. */
+  retryFailedAttempts?: ReadonlySet<string>;
   /** `orbit verify` re-verifies a run that may have ended: a checkout-bound check may still be planned for it. */
   installAfterEnd?: boolean;
   /**
@@ -520,7 +522,7 @@ async function executeCheckGroup(ctx: RunnerContext, subject: CheckSubject, def:
       if (last.status === 'FAILED') {
         // Attempts whose dotnet format lost its version probe checked nothing: up to FORMAT_PROBE_RERUNS of them are
         // started again beside the flaky reruns.
-        if (group.length - 1 >= def.flaky_reruns + Math.min(group.filter(probeLost).length, FORMAT_PROBE_RERUNS)) break;
+        if (!ctx.retryFailedAttempts?.has(last.id) && group.length - 1 >= def.flaky_reruns + Math.min(group.filter(probeLost).length, FORMAT_PROBE_RERUNS)) break;
       } else if (touched || last.status === 'TIMEOUT') {
         break;
       } else {

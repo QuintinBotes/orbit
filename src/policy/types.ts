@@ -431,9 +431,8 @@ export interface OrbitConfig {
     /** ADR 0002: adopt overlays automatically when replay evals improve with no regression. */
     auto_adopt_overlays: boolean;
     /**
-     * Issue #173: whether lessons and overlays enter worker prompts. Off until a full benchmark shows they help;
-     * recording, citing, re-checking and expiring lessons run either way. Parsed configs always carry these three;
-     * optional in the type so older snapshots still read (absent: off, 3 lessons, 28 days).
+     * Unset selects verified local lessons for the planner. True enables lessons and overlays
+     * for participating roles. False disables prompt advice, including on older frozen policies.
      */
     lessons_in_prompts?: boolean;
     /** Most lessons in one prompt; only validated lessons are shown. */

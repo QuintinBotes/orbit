@@ -26,6 +26,7 @@ export interface FalseDoneRecord {
   orbit_version: string;
   /** What was wrongly reported done: a pull request, an issue or a scenario id. */
   ref: string;
+  trial_id?: string;
   found_by: FalseDoneSource;
   link: string;
 }
@@ -82,6 +83,7 @@ export interface FalseDoneHeadline {
   /** False dones over delivered runs; null when nothing was delivered. */
   rate: number | null;
   records: FalseDoneRecord[];
+  unmatched?: FalseDoneRecord[];
 }
 
 export interface Comparison {
@@ -136,9 +138,22 @@ export function countsOf(rows: readonly ScenarioRow[]): Counts {
 }
 
 export function falseDoneHeadline(rows: readonly ScenarioRow[], records: readonly FalseDoneRecord[], orbitVersion: string): FalseDoneHeadline {
-  const delivered = rows.filter((r) => r.result !== 'invalid' && r.delivered).length;
-  const mine = records.filter((r) => r.orbit_version === orbitVersion);
-  return { delivered, count: mine.length, rate: delivered === 0 ? null : round(mine.length / delivered), records: mine };
+  const deliveredIds = new Set(rows.filter((row) => row.result !== 'invalid' && row.delivered).map((row) => row.id));
+  const affected = new Set<string>();
+  const matched: FalseDoneRecord[] = [];
+  const unmatched: FalseDoneRecord[] = [];
+  for (const record of records) {
+    if (record.orbit_version !== orbitVersion) continue;
+    const id = record.trial_id ?? record.ref;
+    if (deliveredIds.has(id)) {
+      affected.add(id);
+      matched.push(record);
+    } else {
+      unmatched.push(record);
+    }
+  }
+  const delivered = deliveredIds.size;
+  return { delivered, count: affected.size, rate: delivered ? round(affected.size / delivered) : null, records: matched, unmatched };
 }
 
 /** Compare every arm over the same goals. A partial triplet cannot establish repeatability. */
@@ -246,7 +261,11 @@ const usd = (n: number): string => `$${n.toFixed(4)}`;
 /** The false-done line of the headline, then one line per false done with the link to what found it. */
 export function falseDoneLines(f: FalseDoneHeadline, orbitVersion: string): string[] {
   const head = f.rate === null ? `False-done rate for ${orbitVersion}: n/a (no delivered runs)` : `False-done rate for ${orbitVersion}: ${f.count} of ${f.delivered} delivered runs (${pct(f.rate)})`;
-  return [head, ...f.records.map((r) => `  ${r.ref} found by ${r.found_by}: ${r.link}`)];
+  return [
+    head,
+    ...f.records.map((r) => `  ${r.ref} found by ${r.found_by}: ${r.link}`),
+    ...(f.unmatched ?? []).map((r) => `  Outside the selected deliveries: ${r.trial_id ?? r.ref} (${r.link})`),
+  ];
 }
 
 function table(header: string[], rows: string[][]): string[] {
@@ -308,9 +327,10 @@ export function parseFalseDones(text: string): FalseDoneRecord[] {
     const problems: string[] = [];
     if (typeof r.orbit_version !== 'string' || r.orbit_version === '') problems.push('orbit_version');
     if (typeof r.ref !== 'string' || r.ref === '') problems.push('ref');
+    if (r.trial_id !== undefined && (typeof r.trial_id !== 'string' || !r.trial_id.trim())) problems.push('trial_id');
     if (typeof r.found_by !== 'string' || !(FALSE_DONE_SOURCES as readonly string[]).includes(r.found_by)) problems.push(`found_by (one of ${FALSE_DONE_SOURCES.join(', ')})`);
     if (typeof r.link !== 'string' || !/^https?:\/\/\S+$/.test(r.link)) problems.push('link (an http or https URL)');
     if (problems.length > 0) throw new Error(`false-done record ${i + 1} has an invalid ${problems.join(', ')}`);
-    return { orbit_version: r.orbit_version as string, ref: r.ref as string, found_by: r.found_by as FalseDoneSource, link: r.link as string };
+    return { ...(typeof r.trial_id === 'string' ? { trial_id: r.trial_id } : {}), orbit_version: r.orbit_version as string, ref: r.ref as string, found_by: r.found_by as FalseDoneSource, link: r.link as string };
   });
 }

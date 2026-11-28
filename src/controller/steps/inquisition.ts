@@ -136,6 +136,9 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
       fingerprint: `proof:${trigger.key}`,
       brief: {
         fingerprint: `proof:${trigger.key}`,
+        verdict: [{ id: trigger.key, status: 'unsupported' }],
+        reason: trigger.summary.split(/\r?\n/)[0]!,
+        scope: contract.allowed_paths,
         evidence: trigger.evidence,
         hypotheses: [{ statement: 'The passing checks do not exercise the behaviour the criteria require', supporting: trigger.summary }],
         experiment: result.experiments[0]?.description ?? 'Write a test for each affected criterion that fails without the change and passes with it',

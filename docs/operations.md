@@ -595,8 +595,12 @@ Record each one by hand in `docs/scorecards/false-dones.json`
 automatically:
 
 ```json
-[{ "orbit_version": "0.4.0", "ref": "https://github.com/QuintinBotes/orbit/pull/300", "found_by": "revert", "link": "https://github.com/QuintinBotes/orbit/commit/<sha>" }]
+[{ "orbit_version": "0.4.0", "trial_id": "goal-1#1", "ref": "https://github.com/QuintinBotes/orbit/pull/300", "found_by": "revert", "link": "https://github.com/QuintinBotes/orbit/commit/<sha>" }]
 ```
+
+Match `trial_id` to a delivered row ID in the selected scorecard. A row ID in
+`ref` also works. Multiple findings on one delivery count once. Unmatched
+records appear separately with their evidence links.
 
 `found_by` is one of `hidden-check`, `review-finding`, `reopened-issue` or
 `revert`; a malformed record stops the bench instead of being skipped.

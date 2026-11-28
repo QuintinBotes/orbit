@@ -43,6 +43,7 @@ export interface CollectOptions<S> {
   scope: ScopeReport;
   /** Disclosures the caller adds to the report's unverified list (one-shot authorizations). */
   notes?: readonly string[];
+  retryFailedAttempts?: ReadonlySet<string>;
   /** Called after each long phase. A non-null value stops the collection and is handed back (VERIFYING's safe points). */
   checkpoint?: () => Promise<S | null>;
   /** Every gate the collection decides, in order, for the caller to record. */
@@ -93,7 +94,7 @@ export async function collectVerificationEvidence<S = never>(ctx: RunContext, ca
   const install = await installDependencies({ ...runner, candidate: cand, installAfterEnd: opts.installAfterEnd === true });
   const commandChecks = contract.required_check_ids.filter((id) => snapshot.config.checks[id]?.kind === 'command');
   const results: CheckResult[] = [...install.results];
-  if (install.skipped || install.ok) results.push(...(await runChecks({ ...runner, candidate: cand, checkIds: commandChecks })));
+  if (install.skipped || install.ok) results.push(...(await runChecks({ ...runner, candidate: cand, checkIds: commandChecks, ...(opts.retryFailedAttempts ? { retryFailedAttempts: opts.retryFailedAttempts } : {}) })));
   const afterChecks = await checkpoint();
   if (afterChecks !== null) return { stopped: afterChecks };
   if (ctx.signal.aborted) throw new OrbitError('CANCELLED', 'the step was interrupted during checks');

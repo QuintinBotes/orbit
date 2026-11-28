@@ -1,13 +1,13 @@
 /**
  * The learning layer as the controller sees it during a run (ADR 0002):
  * advisory lessons for a worker's prompt and the active role overlay. Both
- * are advisory text and grant nothing, and both stay out of prompts unless
- * `knowledge.lessons_in_prompts` is on (issue #173: off until a full benchmark
- * shows they help). Any failure here costs the worker its advice, never the
+ * are advisory. By default only the planner receives local lessons backed by a
+ * verified run or repair. An explicit opt-in enables other roles and overlays.
+ * Any failure here costs the worker its advice and is logged for the
  * step: knowledge is opened, read and closed per call, and every error is
  * swallowed into a log line.
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { WorkerRole } from '../adapters/types.ts';
 import { redact } from '../core/redact.ts';
 import { appendEvent } from '../storage/events.ts';
@@ -16,11 +16,12 @@ import { applyLiveCheck } from '../knowledge/overlays.ts';
 import { recordRetrieval, renderAdvisoryBlock, retrieve } from '../knowledge/retrieve.ts';
 import { DEFAULT_LESSON_EXPIRY_DAYS } from '../knowledge/recheck.ts';
 import { callMemoryTool, recallShared, sharedMemoryOn, type SharedRow } from '../knowledge/shared-memory.ts';
-import { contradictedLessons } from '../knowledge/extract.ts';
+import { contradictedLessons, extractObservations } from '../knowledge/extract.ts';
 import { estimateTokens } from '../knowledge/text.ts';
 import type { LearnReport } from '../knowledge/learn.ts';
 import type { Lesson, RetrievedLesson } from '../knowledge/types.ts';
 import type { RetrievalRow } from '../knowledge/store.ts';
+import { isRunState, TERMINAL_STATES } from '../core/run-states.ts';
 import type { RunContext } from './context.ts';
 import { liveWindow } from './eval-runner.ts';
 
@@ -32,9 +33,9 @@ export function globalKnowledgePath(ctx: Pick<RunContext, 'deps'>): string {
   return join(ctx.deps.orbitHome, 'knowledge.sqlite');
 }
 
-function withStore<T>(ctx: RunContext, fallback: T, fn: (store: KnowledgeStore) => T): T {
+function withStore<T>(ctx: RunContext, fallback: T, fn: (store: KnowledgeStore) => T, plannerDefault = false): T {
   const k = ctx.snapshot.config.knowledge;
-  if (!k?.enabled || k.lessons_in_prompts !== true) return fallback;
+  if (!k?.enabled || !(k.lessons_in_prompts ?? plannerDefault)) return fallback;
   let store: KnowledgeStore | null = null;
   try {
     store = KnowledgeStore.open(repoKnowledgePath(ctx), { clock: ctx.clock });
@@ -60,9 +61,36 @@ export interface AdvisoryInput {
   fingerprints: string[];
 }
 
+/** Tie each planner lesson to a local run and, for failed runs, to the repair observation the curator cited. */
+function verifiedPlannerSource(ctx: RunContext): (lesson: Lesson) => string | null {
+  const sources = new Map<string, true | Set<string>>();
+  return (lesson) => {
+    if (lesson.provenance.source !== 'run' || lesson.status !== 'validated') return null;
+    for (const evidence of lesson.evidence) {
+      const id = evidence.run_id;
+      if (evidence.relation !== 'supports' || id === ctx.run.id) continue;
+      let source = sources.get(id);
+      if (source === undefined) {
+        const run = ctx.db.get<{ state: string; policy_path: string }>('SELECT state, policy_path FROM runs WHERE id = ? AND repo_root = ?', id, ctx.run.repoRoot);
+        if (run?.state === 'SUCCEEDED') {
+          source = true;
+        } else {
+          const observations = run && isRunState(run.state) && TERMINAL_STATES.has(run.state)
+            ? extractObservations(ctx.db, id, dirname(run.policy_path)) : [];
+          source = new Set(observations.filter((o) => o.source === 'failure-repair').map((o) => o.id));
+        }
+        sources.set(id, source);
+      }
+      if (source === true || lesson.provenance.derived_from.some((ref) => source.has(ref))) return id;
+    }
+    return null;
+  };
+}
+
 /** The fenced advisory block for a worker prompt (empty string when nothing applies), recorded against the worker. */
 export function advisoryBlockFor(ctx: RunContext, input: AdvisoryInput): string {
   const config = ctx.snapshot.config.knowledge;
+  const plannerDefault = input.role === 'planner' && config.lessons_in_prompts === undefined;
   return withStore(ctx, '', (store) => {
     const lessons = retrieve(store, {
       runId: ctx.run.id,
@@ -75,10 +103,10 @@ export function advisoryBlockFor(ctx: RunContext, input: AdvisoryInput): string 
       languages: [],
       maxTokens: config.max_advisory_tokens,
       recheck: { root: ctx.run.repoRoot, checkIds: Object.keys(ctx.snapshot.config.checks), expiryDays: config.lesson_expiry_days ?? DEFAULT_LESSON_EXPIRY_DAYS },
-    }, { maxLessons: config.max_prompt_lessons ?? 3, maxCandidates: 0 });
+    }, { maxLessons: config.max_prompt_lessons ?? 3, maxCandidates: 0, ...(plannerDefault ? { verifiedSource: verifiedPlannerSource(ctx) } : {}) });
     recordRetrieval(store, { runId: ctx.run.id, workerId: input.workerId, fingerprints: input.fingerprints }, lessons);
-    return renderAdvisoryBlock(lessons, sharedRowsFor(ctx, input, lessons));
-  });
+    return renderAdvisoryBlock(lessons, plannerDefault ? [] : sharedRowsFor(ctx, input, lessons));
+  }, plannerDefault);
 }
 
 /** Whether this run has already seen memory fail: the rest of the run does without it, so one run pays the timeout once. */

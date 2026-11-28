@@ -63,10 +63,10 @@ describe('knowledge hooks with learning off', () => {
 describe('lessons in prompts (issue #173)', () => {
   const cited = (path: string) => makeLesson({ status: 'validated', evidence: [ev('r1'), ev('r2')], applicability: { roles: ['implementer'], check_ids: ['unit'] }, citation: { run_id: 'r1', path, line: 2, check_id: null, finding_id: null } });
 
-  it('are off by default: with learning on, a worker gets no advice and no overlay, and nothing is recorded as retrieved', () => {
+  it('leave the implementer prompt and overlays unchanged under the planner-only default', () => {
     lab = makeUnitLab({ tweak: (c) => void (c.knowledge.enabled = true) });
     const ctx = lab.ctx();
-    expect(ctx.snapshot.config.knowledge.lessons_in_prompts).toBe(false);
+    expect(ctx.snapshot.config.knowledge.lessons_in_prompts).toBeUndefined();
     expect(ctx.snapshot.config.knowledge.max_prompt_lessons).toBe(3);
     expect(ctx.snapshot.config.knowledge.lesson_expiry_days).toBe(28);
     withStore(repoKnowledgePath(ctx), (store) => {

@@ -22,12 +22,17 @@ describe('bench scorecard (#172)', () => {
   it('FR-007, SC-004: the headline is the false-done rate of this version, and each false done links what found it', () => {
     const records = parseFalseDones(
       JSON.stringify([
-        { orbit_version: '0.4.0', ref: 'https://github.com/QuintinBotes/orbit/pull/300', found_by: 'revert', link: 'https://github.com/QuintinBotes/orbit/commit/abc1234' },
+        { orbit_version: '0.4.0', trial_id: 'a', ref: 'https://github.com/QuintinBotes/orbit/pull/300', found_by: 'revert', link: 'https://github.com/QuintinBotes/orbit/commit/abc1234' },
+        { orbit_version: '0.4.0', ref: 'a', found_by: 'review-finding', link: 'https://example.org/second' },
+        { orbit_version: '0.4.0', ref: 'c', found_by: 'revert', link: 'https://example.org/undelivered' },
+        { orbit_version: '0.4.0', ref: 'unselected', found_by: 'revert', link: 'https://example.org/unselected' },
         { orbit_version: '0.3.2', ref: 'pull 200', found_by: 'reopened-issue', link: 'https://github.com/QuintinBotes/orbit/issues/200' },
       ]),
     );
     const card = buildScorecard({ tier: 'lab', orbitVersion: '0.4.0', generatedAt: 't', rows: [row('a'), row('b'), row('c', { delivered: false, result: 'fail' }), row('d')], falseDones: records });
     expect(card.headline.false_done).toMatchObject({ delivered: 3, count: 1, rate: 0.3333 });
+    expect(card.headline.false_done.records.map((record) => record.link)).toHaveLength(2);
+    expect(card.headline.false_done.unmatched?.map((record) => record.ref)).toEqual(['c', 'unselected']);
     const lines = renderScorecard(card).split('\n');
     // The rate is the first thing the report says, before any other number.
     expect(lines[2]).toBe('False-done rate for 0.4.0: 1 of 3 delivered runs (33.3%)');

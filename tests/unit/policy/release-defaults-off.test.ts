@@ -8,9 +8,9 @@ import { defaultConfig, parseConfig, repoMapPolicy } from '../../../src/policy/c
 const BASE = 'version: 1\nmode: autonomous\nscope: {allowed_paths: ["src/**"]}\n';
 
 describe('features that ship off', () => {
-  it('lessons in prompts (#173) default to off, built in and from a minimal policy file', () => {
-    expect(defaultConfig().knowledge.lessons_in_prompts).toBe(false);
-    expect(parseConfig(BASE).knowledge.lessons_in_prompts).toBe(false);
+  it('lessons default to verified planner sources (#271), built in and from a minimal policy file', () => {
+    expect(defaultConfig().knowledge.lessons_in_prompts).toBeUndefined();
+    expect(parseConfig(BASE).knowledge.lessons_in_prompts).toBeUndefined();
   });
 
   it("the repository map's prompt slice (#175) defaults to off, built in and from a minimal policy file", () => {
