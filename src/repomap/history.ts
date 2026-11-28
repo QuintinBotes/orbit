@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite, readJsonIfExists } from '../core/fsx.ts';
+import { defaultRepoMap } from '../policy/config.ts';
 import type { RepoMapConfig } from '../policy/types.ts';
 import { compileGlobs } from '../policy/globs.ts';
 import { gitBuf, mapCacheDir, type RepoMap } from './map.ts';
@@ -77,7 +78,8 @@ export async function addHistory(root: string, commit: string, map: RepoMap, con
   const doc = dir ? cached(join(dir, commit + '.json'), commit) : null;
   if (!doc && cachedOnly) return map;
 
-  const limit = config.max_commits ?? 1000;
+  const settings = { ...defaultRepoMap(), ...config };
+  const limit = settings.max_commits;
   const ancestry = (await gitBuf(root, ['rev-list', '--first-parent', '--parents', `--max-count=${limit}`, commit, '--'])).toString().trim().split('\n').map(line => line.split(' '));
   let previous = doc;
   if (!previous && dir) {
@@ -107,7 +109,7 @@ export async function addHistory(root: string, commit: string, map: RepoMap, con
   }
   const excluded = compileGlobs(generated, { nocase: false });
   const eligible = new Set(map.files.filter(f => !f.generated && !excluded(f.path)).map(f => f.path));
-  const byPath = partners(rows, eligible, config.min_support ?? 3);
+  const byPath = partners(rows, eligible, settings.min_support);
   return { ...map, history: { commit, considered: ancestry.length, read: missing.length, reused: rows.length - missing.length }, files: map.files.map(f => ({ ...f, cochange: byPath.get(f.path) ?? [] })) };
 }
 
