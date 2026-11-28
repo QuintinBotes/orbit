@@ -74,7 +74,7 @@ export async function awaitingCiStep(ctx: RunContext): Promise<StepResult> {
       ctx.ledger!.consume('ci_repair_cycles', 1);
       appendEvent(ctx.db, ctx.run.id, CI_CYCLE_EVENT, ctx.ownerId, { commit: d.commit, fingerprint: brief.fingerprint, attempt: next }, ctx.clock.now());
     });
-    const stored: StoredBrief = { attempt: next, source: 'ci', fingerprint: brief.fingerprint, brief: { text: brief.text, evidence: brief.evidence, preserved_constraints: brief.preservedConstraints, post_fix_checks: brief.postFixChecks } };
+    const stored: StoredBrief = { attempt: next, source: 'ci', fingerprint: brief.fingerprint, brief: { verdict: obs.failures.map((f) => ({ id: f.name, status: 'FAILED' })), reason: `CI failed on ${obs.failures.map((f) => f.name).join(', ')}`, scope: assertContract(ctx).allowed_paths, text: brief.text, evidence: brief.evidence, preserved_constraints: brief.preservedConstraints, post_fix_checks: brief.postFixChecks } };
     atomicWriteJson(briefPath(ctx, next), stored);
     return move(ctx, 'DIAGNOSING', `CI failed on ${d.commit.slice(0, 12)} (${obs.failures.map((f) => f.name).join(', ')}); CI repair brief for attempt ${next}`);
   }

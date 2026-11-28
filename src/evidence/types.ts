@@ -148,6 +148,7 @@ export interface EvidenceReport {
   scope: ScopeReport;
   checks: { id: string; status: CheckStatus; exit_code: number | null; flaky: boolean; log: string }[];
   ui: { journey: string; status: CheckStatus; artifacts: string[] }[];
+  repair_scope?: { attempt: number; scope: string[]; outside: string[] };
   acceptance_evidence: CriterionEvidence[];
   /** The contract assumptions the fail-before probe decided (ADR 0016, item 1); absent when none was evaluated. */
   assumptions?: AssumptionEvidence[];
@@ -163,6 +164,9 @@ export interface EvidenceReport {
 
 /** Spec §14. A repair brief must carry all of these to be accepted. */
 export interface RepairBrief {
+  verdict?: { id: string; status: string }[];
+  reason?: string;
+  scope?: string[];
   fingerprint: string;
   evidence: string[];
   hypotheses: { statement: string; supporting: string; refuting?: string }[];

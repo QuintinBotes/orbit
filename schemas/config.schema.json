@@ -441,7 +441,7 @@
     "knowledge": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "share_globally", "max_advisory_tokens", "curator_budget_usd", "eval_budget_usd", "auto_adopt_overlays", "lessons_in_prompts", "max_prompt_lessons", "lesson_expiry_days"],
+      "required": ["enabled", "share_globally", "max_advisory_tokens", "curator_budget_usd", "eval_budget_usd", "auto_adopt_overlays", "max_prompt_lessons", "lesson_expiry_days"],
       "properties": {
         "enabled": { "type": "boolean" },
         "share_globally": { "type": "boolean" },

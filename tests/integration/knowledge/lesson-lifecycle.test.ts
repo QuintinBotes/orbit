@@ -89,7 +89,7 @@ describe('SC-001: one lesson goes from candidate to validated to deprecated on r
   } as unknown as ProviderAdapter;
 
   /** A run whose implementer repaired fp-unit by changing the cited file, curated into the lesson. */
-  async function repairedRun(id: string): Promise<void> {
+  async function repairedRun(id: string, state: 'SUCCEEDED' | 'EXHAUSTED' = 'SUCCEEDED'): Promise<void> {
     const ctx = nextRun(id);
     planWorker(lab.db, { id: `wrk-${id}`, runId: id, role: 'implementer', provider: 'claude', workerDir: join(lab.base, id), cwd: lab.repo }, lab.clock, OWNER);
     attempt(ctx, `wrk-${id}`, 1, { status: 'FAILED', fingerprint: 'fp-unit' });
@@ -105,8 +105,51 @@ describe('SC-001: one lesson goes from candidate to validated to deprecated on r
       }],
       discarded: [],
     };
-    await end(ctx, 'SUCCEEDED');
+    await end(ctx, state);
   }
+
+  it('defaults to verified planner lessons with a source, an expiry and an explicit off switch (#271)', () => {
+    lab = makeUnitLab({ tweak: (c) => { c.knowledge.enabled = true; } });
+    for (const [id, state] of [['orb-accepted', 'SUCCEEDED'], ['orb-unfixed', 'EXHAUSTED']] as const) {
+      nextRun(id);
+      lab.db.run('UPDATE runs SET state = ? WHERE id = ?', state, id);
+      withStore((store) => store.upsertLesson(makeLesson({
+        statement: `Check the unit contract from ${id} before planning.`,
+        status: 'validated', applicability: { check_ids: ['unit'] }, evidence: [ev(id)],
+        citation: { run_id: id, path: null, line: null, check_id: 'unit', finding_id: null },
+      })));
+    }
+    const ctx = nextRun('orb-planning');
+    const prompt = (role: 'planner' | 'implementer') => advisoryBlockFor(ctx, { role, workerId: `worker-${role}`, paths: [], checkIds: ['unit'], fingerprints: [] });
+    expect(prompt('planner')).toContain('source run orb-accepted');
+    expect(prompt('planner')).not.toContain('orb-unfixed');
+    expect(prompt('implementer')).toBe('');
+    lab.config.knowledge.lessons_in_prompts = false;
+    const off = nextRun('orb-disabled');
+    expect(advisoryBlockFor(off, { role: 'planner', workerId: 'worker-disabled', paths: [], checkIds: ['unit'], fingerprints: [] })).toBe('');
+    lab.clock.advance(29 * 24 * 3_600_000);
+    expect(prompt('planner')).toBe('');
+  });
+
+  it('shows a planner lesson from an exhausted run only when its cited repair actually cleared the failed check', async () => {
+    lab = makeUnitLab({ tweak: on, adapters: { claude: curator } });
+    mkdirSync(join(lab.repo, 'apps'), { recursive: true });
+    writeFileSync(join(lab.repo, CITED), 'export const add = (a, b) => a + b;\n');
+    await repairedRun('orb-fix-a', 'EXHAUSTED');
+    await repairedRun('orb-fix-b', 'EXHAUSTED');
+    const learned = withStore((store) => store.listLessons({ statuses: ['validated'] }).find((l) => l.statement === STATEMENT));
+    expect(learned).toBeDefined();
+    withStore((store) => store.upsertLesson(makeLesson({
+      statement: 'Verify each repaired unit operation before deriving a plan.',
+      status: 'validated', applicability: { roles: ['planner'], check_ids: ['unit'] },
+      evidence: learned!.evidence, provenance: learned!.provenance, citation: learned!.citation,
+    })));
+    delete lab.config.knowledge.lessons_in_prompts;
+    const ctx = nextRun('orb-repair-planning');
+    const block = advisoryBlockFor(ctx, { role: 'planner', workerId: 'planner', paths: [], checkIds: ['unit'], fingerprints: [] });
+    expect(block).toContain('Verify each repaired unit operation');
+    expect(block).toMatch(/source run orb-fix-[ab]/);
+  });
 
   it('is learned with a citation, validated by a second run, then deprecated by two runs where its failure repeated', async () => {
     lab = makeUnitLab({ tweak: on, adapters: { claude: curator } });

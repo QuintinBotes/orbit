@@ -142,7 +142,7 @@ describe('replayConfig', () => {
     expect(r.actions.open_pull_request).toBe(false);
     expect(r.knowledge).toMatchObject({ enabled: true, share_globally: false, curator_budget_usd: 0, eval_budget_usd: 0, auto_adopt_overlays: false });
     // Issue #173: the overlay under test reaches the replay's prompts even while live runs keep lessons out of theirs.
-    expect(c.knowledge.lessons_in_prompts).toBe(false);
+    expect(c.knowledge.lessons_in_prompts).toBeUndefined();
     expect(r.knowledge.lessons_in_prompts).toBe(true);
     expect(r.scheduler.hard_limits.model_cost_usd).toBe(0.5);
     expect(c.mode).toBe('autonomous-delivery');

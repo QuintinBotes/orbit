@@ -23,7 +23,7 @@ import type { EvidenceReport, RepairBrief, ScopeReport } from '../../evidence/ty
 import { briefFromDiagnosis, nonProgress, nonProgressThreshold, progressSince, validateRepairBrief, type AttemptSnapshot, type NonProgressDecision } from '../../inquisition/repair.ts';
 import { eliminatedHypothesisIds, proposeHypothesis, toPrior } from '../../inquisition/hypotheses.ts';
 import { listHypotheses, listQuestions } from '../../inquisition/store.ts';
-import { listDecisions } from '../../storage/decisions.ts';
+import { getDecision, listDecisions } from '../../storage/decisions.ts';
 import { availableParallelism, freemem, loadavg } from 'node:os';
 import { extensionDecisionRecord } from '../../scheduling/budget.ts';
 import type { RunContext } from '../context.ts';
@@ -116,6 +116,7 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
 
   // 3. The brief.
   let stored: StoredBrief;
+  let localized: string[] = [];
   let hypothesisIsNew = true;
   if (existing) stored = existing;
   else if (primary?.source === 'worker' && primary.sourceId?.startsWith('scope:')) {
@@ -168,6 +169,7 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     }
     const chosen = out.competing_hypotheses.find((h) => h.id === out.chosen_hypothesis_id) ?? null;
     const statement = chosen?.statement ?? brief.hypotheses[0]?.statement ?? '';
+    localized = localizedPaths(out, brief, cand.diffStat?.paths ?? []);
     const location = localizedFault(out, brief, cand.diffStat?.paths ?? []);
     if (location) decide(ctx, { id: `dec-${ctx.run.id}-localized-${next - 1}`, kind: 'repair.localized', summary: `fault of attempt ${next - 1} localized at ${location}`, data: { attempt: next - 1, location, hypothesis: statement, fingerprint } });
     try {
@@ -207,9 +209,27 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     }
   }
 
-  if (!existsSync(briefPath(ctx, next))) atomicWriteJson(briefPath(ctx, next), stored);
+  if (!existsSync(briefPath(ctx, next))) {
+    const report = currentEvidenceReport(ctx.db, ctx.run.id, cand.id)?.report;
+    stored.brief = { ...stored.brief, ...repairJudgement(report, primary, fingerprint, localized, contract.allowed_paths) };
+    atomicWriteJson(briefPath(ctx, next), stored);
+  }
   decide(ctx, { id: `dec-${ctx.run.id}-brief-${next}`, kind: 'repair.brief', summary: `repair brief (${stored.source}) for attempt ${next}: ${fingerprint}`, data: { attempt: next, source: stored.source, fingerprint, path: `briefs/attempt-${next}.json` } });
   return move(ctx, 'REPAIRING', `repair brief for attempt ${next} (${stored.source})`, { data: { attempt: next, fingerprint } });
+}
+
+export function repairJudgement(
+  report: Pick<EvidenceReport, 'checks' | 'acceptance_evidence' | 'verdict'> | undefined,
+  primary: Pick<FailureRecord, 'sourceId' | 'excerpt'> | null,
+  fingerprint: string, localized: string[], allowedPaths: string[],
+) {
+  const verdict: NonNullable<RepairBrief['verdict']> = [
+    ...(report?.checks ?? []).filter((c) => c.status !== 'PASSED').map(({ id, status }) => ({ id, status })),
+    ...(report?.acceptance_evidence ?? []).filter((c) => c.status === 'unsupported').map((c) => ({ id: c.criterion_id, status: c.status })),
+  ];
+  if (!verdict.length) verdict.push({ id: primary?.sourceId ?? fingerprint, status: report?.verdict ?? 'FAIL' });
+  const reason = (primary?.excerpt?.trim() || verdict.map((v) => `${v.id} ${v.status}`).join(', ')).split(/\r?\n/)[0]!.slice(0, 500);
+  return { verdict, reason, scope: localized.length ? localized : allowedPaths };
 }
 
 /** A repair attempt that reproduced a tree an earlier attempt produced, judged as it was then (stalledRepair). */
@@ -264,7 +284,17 @@ export function stalledRepair(ctx: RunContext, cand: CandidateRecord): StalledRe
   const failingChecks = now.report.checks.filter((c) => c.status !== 'PASSED').map((c) => c.id).sort();
   const unsupported = now.report.acceptance_evidence.filter((a) => a.status === 'unsupported').map((a) => a.criterion_id);
   const what = failingChecks.length > 0 ? `failing: ${failingChecks.join(', ')}` : unsupported.length > 0 ? `unsupported: ${unsupported.join(', ')}` : now.report.unverified[0] ?? 'the same failures';
-  const reason = `attempt ${latest} ended on tree ${cand.treeHash.slice(0, 12)}, the tree attempt ${sameTreeAs} produced, and verification judged it FAIL again as it did then (${what}): the same evidence, diagnosis and repair brief would follow, so no further attempt is dispatched on it`;
+  const recheck = getDecision(ctx.db, `dec-${ctx.run.id}-recheck-${cand.id}`)?.data as { report_id: string; failed_rows: string[] } | undefined;
+  if (recheck && recheck.report_id !== now.id) {
+    const rows = listCheckRuns(ctx.db, { runId: ctx.run.id, candidateId: cand.id });
+    for (const id of recheck.failed_rows) {
+      const first = rows.find((r) => r.id === id);
+      const last = first && rows.filter((r) => !r.voided && r.rerunOf === (first.rerunOf ?? id)).at(-1);
+      if (!last || last.status !== 'FAILED' || last.fingerprint !== first?.fingerprint) return null;
+    }
+  }
+  const confirmed = recheck && recheck.report_id !== now.id ? '; the failing checks were run twice on this tree' : '';
+  const reason = `attempt ${latest} ended on tree ${cand.treeHash.slice(0, 12)}, the tree attempt ${sameTreeAs} produced, and verification judged it FAIL again as it did then (${what}${confirmed}): the same evidence, diagnosis and repair brief would follow, so no further attempt is dispatched on it`;
   return {
     decision: { terminate: true, reason, consecutiveNoProgress: 1, threshold: 1, fingerprint: null, suggestedState: 'EXHAUSTED' },
     attempt: latest,
@@ -561,11 +591,16 @@ export function raisesTimeout(text: string): boolean {
  * otherwise; a location is progress only the first time it is found (inquisition/repair.progressSince).
  */
 export function localizedFault(out: DiagnosisOutput, brief: RepairBrief, changedPaths: readonly string[]): string | null {
+  const path = localizedPaths(out, brief, changedPaths)[0];
   const chosen = out.competing_hypotheses.find((h) => h.id === out.chosen_hypothesis_id);
-  if (!chosen || chosen.status === 'ruled-out' || chosen.supporting_evidence.length === 0) return null;
-  if (out.confidence === 'low') return null;
+  return path && chosen ? `${path}: ${chosen.statement}`.slice(0, 300) : null;
+}
+
+function localizedPaths(out: DiagnosisOutput, brief: RepairBrief, changedPaths: readonly string[]): string[] {
+  const chosen = out.competing_hypotheses.find((h) => h.id === out.chosen_hypothesis_id);
+  if (!chosen || chosen.status === 'ruled-out' || chosen.supporting_evidence.length === 0) return [];
+  if (out.confidence === 'low') return [];
   const changed = new Set(changedPaths);
   const named = brief.scoped_fix.match(/[A-Za-z0-9_@][A-Za-z0-9_@./-]*\.[A-Za-z0-9]+/g) ?? [];
-  const path = named.map((p) => p.replace(/^\.\//, '').replace(/[.,;:]+$/, '')).find((p) => changed.has(p));
-  return path ? `${path}: ${chosen.statement}`.slice(0, 300) : null;
+  return [...new Set(named.map((p) => p.replace(/^\.\//, '').replace(/[.,;:]+$/, '')).filter((p) => changed.has(p)))];
 }

@@ -131,7 +131,7 @@ describe('decideRetry', () => {
   });
 
   it('never retries authentication: it blocks with a message naming the provider and the command', () => {
-    const d = decideRetry(base({ classification: cls('authentication'), provider: 'claude', runId: 'orb-1', attempt: 1 }));
+    const d = decideRetry(base({ classification: cls('authentication'), provider: 'claude', runId: 'orb-1', env: {}, attempt: 1 }));
     expect(d.action).toBe('block');
     if (d.action !== 'block') return;
     expect(d.blocker.provider).toBe('claude');
@@ -220,7 +220,7 @@ describe('retryWithBackoff', () => {
     const t0 = clock.now();
     const { state, b } = budget(5);
     let calls = 0;
-    const p = retryWithBackoff(async () => { calls++; throw new Error('Invalid API key · Fix external API key'); }, { clock, budget: b, provider: 'claude', runId: 'orb-9' });
+    const p = retryWithBackoff(async () => { calls++; throw new Error('Invalid API key · Fix external API key'); }, { clock, budget: b, provider: 'claude', runId: 'orb-9', env: {} });
     await expect(p).rejects.toMatchObject({ code: 'AUTH_EXPIRED', details: { blocker: { provider: 'claude', command: 'claude auth login' } } });
     expect(calls).toBe(1);
     expect(state.consumed).toBe(0);

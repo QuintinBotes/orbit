@@ -37,6 +37,8 @@ export const RANKING_WEIGHTS = {
 } as const;
 
 export interface RetrievalOptions {
+  /** Return the verified source run for an eligible planner lesson. */
+  verifiedSource?: (lesson: Lesson) => string | null;
   /** Most lessons in one block, whatever the token budget. */
   maxLessons?: number;
   /** Most candidate (unvalidated) lessons in one block. */
@@ -166,7 +168,13 @@ export function retrieve(store: KnowledgeStore, ctx: RetrievalContext, options: 
   const stats = store.statsMany(pool.map((l) => l.id));
 
   const ranked = pool
-    .map((l) => scoreLesson(l, stats.get(l.id)!, ctx, textRatio.get(l.id) ?? 0))
+    .map((lesson) => {
+      const source = options.verifiedSource?.(lesson);
+      if (options.verifiedSource && !source) return null;
+      const ranked = scoreLesson(lesson, stats.get(lesson.id)!, ctx, textRatio.get(lesson.id) ?? 0);
+      if (ranked && source) ranked.why.unshift(`source run ${source}`);
+      return ranked;
+    })
     .filter((s): s is Scored => s !== null)
     .sort(compare);
 

@@ -517,6 +517,12 @@ function proofBrief(contract: GoalContract, cand: CandidateRecord, result: Proof
   ].map(red);
   return {
     fingerprint,
+    verdict: [
+      ...result.criteria.filter((c) => c.status === 'unproven').map((c) => ({ id: c.criterion_id, status: c.status })),
+      ...result.requirements.filter((r) => r.status === 'unmet').map((r) => ({ id: r.id, status: r.status })),
+      ...[...result.caller_findings, ...result.artifact_findings].map((f) => ({ id: f.id, status: 'open' })),
+    ],
+    reason: (items[0] ?? 'Required proof is open').split(/\r?\n/)[0]!, scope: contract.allowed_paths,
     evidence: [`proof results open on tree ${cand.treeHash.slice(0, 12)} (proof/${cand.seq}.json)`, ...items.map((i) => clipAtWord(i, 1000))].slice(0, 40),
     hypotheses: items.slice(0, 10).map((i) => ({ statement: clipAtWord(i, 500), supporting: 'the criterion audit, conformance check or artifact check of this tree' })),
     experiment: 'For each item, change the test, the code or the document it names, then check that the mapped tests fail on the base revision and pass on the candidate',
