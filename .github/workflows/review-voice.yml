@@ -139,4 +139,4 @@ jobs:
             echo
             echo "Stage: $stage. Posted a review: $posted. Exit code: ${CODE:-unavailable}."
             echo "$diagnostic"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
