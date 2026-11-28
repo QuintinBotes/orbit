@@ -50,7 +50,7 @@ degraded but usable.
 | `review` | independent review would block | Read the reason. `providers.codex.data_policy_eligible is not true`: set it to `true` if sending sanitized code to Codex is permitted. `"codex" has no model qualified for review`: run `orbit models refresh` (it reads Codex's model catalog) or set `providers.codex.model` to a model you accept. Codex logged out: `codex login`. Or turn off `review.independent_provider_required` knowingly. A run that is already frozen keeps its policy; see [A run is `BLOCKED`](#run-problems). |
 | `models` | no allowed Claude model is eligible | Allow `sonnet`, `opus` or `haiku` in `routing.allowed_models`, and upgrade `claude` if a minimum version is shown. `orbit models list` explains each model. |
 | `playwright` | `@playwright/test`, browsers or axe missing | `npm install -D @playwright/test @axe-core/playwright` in the repository, then `npx playwright install chromium`. |
-| `ui.browser-isolation` | `srt X is not 0.0.78 ... browser checks are refused` (macOS) | The Chromium preload was verified against `srt` 0.0.78 only, so UI checks raise `ISOLATION_UNAVAILABLE` with any other version. Install `@anthropic-ai/sandbox-runtime@0.0.78`. |
+| `ui.browser-isolation` | `srt X is not 0.0.83 ... browser checks are refused` (macOS) | The Chromium preload was verified against `srt` 0.0.83 only, so UI checks raise `ISOLATION_UNAVAILABLE` with any other version. Install `@anthropic-ai/sandbox-runtime@0.0.83`. |
 | `ui.browser-isolation` | `headless Chromium did not start under srt`, or `did not render the test page` (macOS) | Run `npx playwright install chromium` in the repository. Only Playwright's bundled Chromium is supported under `srt` on macOS: not `channel: 'chrome'`, Firefox or WebKit, and not `chromiumSandbox: true`. |
 | `ui.browser-isolation` | `Linux: ... one sandbox (ui-single-sandbox)` (pass) | Information, not a fault. Every `srt` sandbox on Linux has its own loopback, so each journey check starts the application and runs the browser in one sandbox, and the evidence says so. UI exploration (`ui.exploration`) ends `app_failed` under `srt` on Linux, because neither the explorer nor a reproduction spec could reach the application. |
 | `delivery` | `gh` not found | Install the GitHub CLI. |
@@ -157,7 +157,7 @@ of these settings is the fix, `orbit doctor` prints the same note.
   "only Playwright's bundled Chromium is supported" (a project uses Firefox,
   WebKit or Google Chrome); or "the srt preload refused srt's sandbox command
   (exit 97)" (the installed `srt` builds its sandbox command in a shape the
-  preload was not verified against; install `@anthropic-ai/sandbox-runtime@0.0.78`).
+  preload was not verified against; install `@anthropic-ai/sandbox-runtime@0.0.83`).
   Only `srt` on macOS is classified this way, only when no journey passed, and
   only from Playwright's own `browserType.launch` errors; a preload refusal
   counts only when the preload recorded it in Orbit's settings directory (a
@@ -442,7 +442,7 @@ of these settings is the fix, `orbit doctor` prints the same note.
   one read-only rule for that name to the checks, the dependency install,
   workers, doctor's probes, approved operations, the application under test and
   release commands that run .NET (ADR 0009, addendum, items 8 and 14); it needs
-  `srt` 0.0.78, the version Orbit ships, and the check's record says when it was
+  `srt` 0.0.83, the version Orbit ships, and the check's record says when it was
   not added. Those processes also open IPv4 sockets (`DOTNET_SYSTEM_NET_DISABLEIPV6=1`,
   unless the check's `env` sets it): .NET's dual-stack sockets reach loopback as
   `::ffff:127.0.0.1`, which the sandbox's loopback rule does not match on some

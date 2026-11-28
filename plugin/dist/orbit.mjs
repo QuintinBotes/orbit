@@ -33024,7 +33024,7 @@ var init_sandbox_runtime = __esm({
       "Egress is filtered by host name through a local proxy: programs that ignore HTTP_PROXY/HTTPS_PROXY get no network at all, and traffic to an allowed host is not inspected.",
       "srt, node and the shell tools that start the sandbox run outside it; they get a PATH without relative entries or directories the sandbox can write, and without loader variables (NODE_OPTIONS, LD_*, DYLD_*...). The command's own values are restored inside the sandbox through /usr/bin/env."
     ];
-    SRT_VERIFIED_VERSION = "0.0.78";
+    SRT_VERIFIED_VERSION = "0.0.83";
     SRT_PACKAGE = "@anthropic-ai/sandbox-runtime";
     PRELOAD_REFUSAL_FILE = "chromium-preload-refused";
     CHROMIUM_MACH_RENDEZVOUS = "chromium-mach-rendezvous";
