@@ -500,6 +500,10 @@ knowledge:
 # changed_lines, and a review finding filed as missing-test is refuted when the
 # map links a test to its file. Those uses are always on.
 repo_map:
+  history: false
+  max_commits: 1000
+  min_support: 3
+  min_confidence: 0.6
   # Give the planner and the reviewer the map's slice for the files a goal
   # names. Off until a full benchmark shows it helps.
   prompt_slice: false

@@ -100,6 +100,16 @@ describe.skipIf(!gitAvailable)('buildReviewPacket on a real repository (skipped 
     rmSync(top, { recursive: true, force: true });
   });
 
+  it.each([true, false])('includes advisory file history only when prompt_slice is on (%s)', async (enabled) => {
+    const value = input();
+    const snapshot = structuredClone(value.snapshot);
+    snapshot.config.repo_map = { ...snapshot.config.repo_map!, prompt_slice: enabled };
+    value.evidenceReport.scope.cochange_missing = [{ changed: 'schema.ts', path: 'schema.sql', support: 4, confidence: 0.8 }];
+    const packet = await buildReviewPacket({ ...value, snapshot });
+    expect(packet.text.includes('history (advisory):')).toBe(enabled);
+    if (enabled) expect(packet.text).toContain('schema.sql');
+  });
+
   it('contains every section a reviewer needs, bound to the exact candidate', async () => {
     const p = await buildReviewPacket(input());
     const t = p.text;

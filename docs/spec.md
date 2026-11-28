@@ -564,6 +564,8 @@ Escalate using observed difficulty, not worker confidence. Increase reasoning ef
 
 The gates always use it. Scope inspection leaves the lines of files that the maps of both the base and the candidate tree flag as generated out of `changed_lines` and reports them as `generated_lines`. A review finding filed under the category `missing-test` is refuted when the map of the candidate links a test to the file at its location.
 
+An opt-in history index supplements the tree map with paths that regularly change together. It counts eligible first-parent commits and records support and directional confidence. Scope inspection compares a candidate's changed paths with the history of its frozen base. A missing partner is advisory evidence and has no effect on verification or delivery. The index stores file paths and commit identifiers without author identities or commit messages.
+
 With `repo_map.prompt_slice` on, the planner and reviewer prompts carry the map's slice for the files and directories the goal names, each file with its imports and tests, within `repo_map.prompt_slice_tokens` (default 1,500); a repository with fewer than `repo_map.prompt_slice_min_files` files (default 500) gets none. The implementer is then told that `orbit map query <path>` answers structural questions; plain search stays its default. When a goal names no path, the slice ranks files by incoming imports and shared goal words. The switch is off until a full benchmark shows that the slice keeps the pass rate and cuts median turns per attempt by at least 10%.
 
 ### Agent scheduling

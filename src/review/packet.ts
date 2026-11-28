@@ -1,3 +1,4 @@
+import { describePartner } from '../repomap/history.ts';
 import picomatch from 'picomatch';
 import { OrbitError } from '../core/errors.ts';
 import { execCapture } from '../core/exec.ts';
@@ -489,7 +490,7 @@ ${security.exceptions.length > 0 ? `- security exceptions listed in policy (stil
 
 - verdict: ${ev.verdict}
 - scope: allowed_paths_pass=${scope.allowed_paths_pass}; files=${scope.changed_files}; lines=${scope.changed_lines}${scope.generated_lines ? `; generated_lines=${scope.generated_lines} (not counted)` : ''}; within_size_limits=${scope.within_size_limits}; lockfile_changed=${scope.lockfile_changed}
-${ev.repair_scope?.outside.length ? `- changed outside the repair brief for attempt ${ev.repair_scope.attempt}: ${red(ev.repair_scope.outside.join(', '))} (advisory)\n` : ''}- forbidden paths changed: ${red(scope.forbidden_paths_changed.join(', ') || 'none')}
+${cfg.repo_map?.prompt_slice && scope.cochange_missing?.length ? scope.cochange_missing.slice(0, 25).map(p => `- history (advisory): ${red(describePartner(p))}\n`).join('') : ''}${ev.repair_scope?.outside.length ? `- changed outside the repair brief for attempt ${ev.repair_scope.attempt}: ${red(ev.repair_scope.outside.join(', '))} (advisory)\n` : ''}- forbidden paths changed: ${red(scope.forbidden_paths_changed.join(', ') || 'none')}
 - out of scope paths changed: ${red(scope.out_of_scope_paths_changed.join(', ') || 'none')}
 ${(scope.instruction_files_hidden_text ?? []).map((f) => `- hidden text on added lines in ${red(f.path)}: ${f.lines.join(', ')}\n`).join('')}- dependency manifests changed: ${red(scope.dependency_manifest_changed.join(', ') || 'none')}
 - visual baseline changes: ${red(scope.visual_baseline_changes.join(', ') || 'none')}

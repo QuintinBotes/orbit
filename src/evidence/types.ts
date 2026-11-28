@@ -51,6 +51,8 @@ export interface CheckResult {
 }
 
 export interface ScopeReport {
+  cochange_missing?: import('../repomap/history.ts').MissingPartner[];
+  cochange_unavailable?: true;
   allowed_paths_pass: boolean;
   forbidden_paths_changed: string[];
   out_of_scope_paths_changed: string[];

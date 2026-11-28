@@ -7,7 +7,8 @@
  */
 import { intakeDeliveryScenarios } from './intake-delivery-scenarios.ts';
 import type { FakeIssue } from '../intake/github.ts';
-import { readFileSync } from 'node:fs';
+import { git } from '../evidence/git.ts';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import type { OrbitConfig } from '../policy/types.ts';
@@ -22,6 +23,7 @@ import { loadRunContext, type ControllerDeps } from '../controller/context.ts';
 import { listDecisions } from '../storage/decisions.ts';
 import { localExecutor } from './live.ts';
 import { listCandidates, listCheckRuns, listEvidenceReports } from '../evidence/store.ts';
+import type { FinalReport } from '../controller/report.ts';
 import type { RunRecord } from '../controller/run-store.ts';
 import { LabHost, writeLabScenario, type Lab } from './lab.ts';
 import { defaultCheck } from '../policy/config.ts';
@@ -48,6 +50,7 @@ export interface LabScenario {
   title: string;
   goal?: string;
   sourceIssue?: FakeIssue;
+  prepare?: (lab: Lab) => Promise<void>;
   /** The fake providers' steps, by role (tests/fakes/README.md); roles left out get script.ts defaults. */
   roles: Record<string, object[]>;
   auth?: Parameters<typeof scenario>[1];
@@ -128,6 +131,30 @@ const TEST_1_GONE = review('APPROVE', [{ ...TEST_1, severity: 'info', claim: 'TE
 
 export const LAB_SCENARIOS: readonly LabScenario[] = [
   ...intakeDeliveryScenarios,
+  {
+    id: 'missing-schema-partner', issue: 305, title: 'an unchanged SQL schema appears in the report as advisory history while the candidate delivers',
+    async prepare(lab) {
+      for (const version of [1, 2, 3]) {
+        writeFileSync(join(lab.repo, 'src/schema.ts'), `export const version = ${version};\n`);
+        writeFileSync(join(lab.repo, 'src/schema.sql'), `-- schema version ${version}\n`);
+        await git(lab.repo, ['add', '--', 'src/schema.ts', 'src/schema.sql']);
+        await git(lab.repo, ['commit', '-m', 'Update the two schema files']);
+      }
+      await git(lab.repo, ['push', 'origin', 'main']);
+    },
+    tweak(c) { c.repo_map = { ...c.repo_map!, history: true }; },
+    roles: {
+      planner: [planner({ allowed: ['src/server.ts', 'src/schema.ts', 'tests/unit/**'], files: [['src/server.ts', 'modify', '404 text'], ['tests/unit/server.test.ts', 'modify', 'assert text'], ['src/schema.ts', 'modify', 'schema version']] })],
+      implementer: [implementer([SRC_TEXT, TEST_TEXT, { op: 'write', path: 'src/schema.ts', content: 'export const version = 4;\n' }])],
+    },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, run) {
+      const scope = listEvidenceReports(lab.db(), run.id).at(-1)?.report.scope;
+      const report = JSON.parse(readFileSync(join(lab.runDir(run.id), 'final.json'), 'utf8')) as FinalReport;
+      const matches = (rows: FinalReport['cochange_missing']) => rows?.some(p => p.changed === 'src/schema.ts' && p.path === 'src/schema.sql' && p.support === 3 && p.confidence === 1);
+      return scope?.allowed_paths_pass && matches(scope.cochange_missing) && matches(report.cochange_missing) ? [] : ['The advisory schema partner was missing from evidence or the final report.'];
+    },
+  },
   {
     id: 'stale-check-results',
     issue: 278,
@@ -514,6 +541,7 @@ export async function runLabScenario(host: LabHost, s: LabScenario, extra: Parti
     },
   });
   try {
+    await s.prepare?.(lab);
     writeLabScenario(lab, scenario(s.roles, s.auth));
     const deps = { ...extra };
     if (s.auth?.loggedIn === false) {

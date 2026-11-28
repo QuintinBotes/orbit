@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRepoMap, namedPaths, promptSlice, queryRepoMap, testsCovering, type RepoMap } from '../../../src/repomap/map.ts';
+import { addHistory, missingPartners } from '../../../src/repomap/history.ts';
 import { estimateTokens } from '../../../src/knowledge/text.ts';
 
 // No automatic maintenance: after the 5,000-file commit it would still be writing objects when the directory is removed.
@@ -287,4 +288,46 @@ describe('build time (#175 SC-003)', () => {
     expect(readdirSync(join(repo, '.git', 'orbit', 'repomap'))).toHaveLength(1);
     expect(ms).toBeLessThan(10_000);
   }, 120_000);
+});
+
+describe('file co-change history', () => {
+  const history = async (repo: string, max_commits = 1000) => addHistory(repo, sh(repo, 'rev-parse', 'HEAD'), await buildRepoMap(repo, 'HEAD'), { max_commits }, []);
+  it('counts directed confidence, excludes generated files, merges and bulk commits, and reuses ancestor diffs', async () => {
+    const a = 'schema.ts', b = 'schema.sql';
+    const repo = repoWith({ [a]: '0', [b]: '0', '.gitattributes': 'auto.ts linguist-generated', 'auto.ts': '0' });
+    for (const version of ['1', '2']) commit(repo, { [a]: version, [b]: version, 'auto.ts': version });
+    const first = await history(repo);
+    expect(file(first, a).cochange).toEqual([{ path: b, support: 3, confidence: 1 }]);
+    commit(repo, { [a]: 'alone' });
+    sh(repo, 'checkout', '-q', '-b', 'side'); commit(repo, { [a]: 'side', [b]: 'side' }); sh(repo, 'checkout', '-q', 'main');
+    sh(repo, 'merge', '-q', '--no-ff', '-m', 'private merge message', 'side');
+    const bulk = Object.fromEntries(Array.from({ length: 29 }, (_, i) => [`extra-${i}`, 'bulk']));
+    commit(repo, { ...bulk, [a]: 'bulk', [b]: 'bulk' });
+    const next = await history(repo);
+    expect(next.history).toMatchObject({ read: 2, reused: 3, considered: 6 });
+    expect(file(next, a).cochange).toEqual([{ path: b, support: 3, confidence: 0.75 }]);
+    expect(file(next, b).cochange).toContainEqual({ path: a, support: 3, confidence: 1 });
+    expect(file(next, 'auto.ts').cochange).toEqual([]);
+    expect(missingPartners(next, [a, b], 0.6)).toEqual([]);
+    expect(missingPartners(next, [a], 0.8)).toEqual([]);
+    expect((await history(repo)).history?.read).toBe(0);
+    expect(file(await history(repo, 2), a).cochange).toEqual([]);
+    const stored = readFileSync(join(repo, '.git/orbit/repomap/history', sh(repo, 'rev-parse', 'HEAD') + '.json'), 'utf8');
+    expect(stored).not.toMatch(/private merge message|dev@acme.test|author|email/);
+    const cli = (args: string[]) => execFileSync(process.execPath, [join(import.meta.dirname, '../../../src/cli/main.ts'), ...args, '--repo', repo], { encoding: 'utf8' });
+    expect(cli(['map', 'build', '--history'])).toContain('first-parent commits');
+    expect(JSON.parse(cli(['map', 'query', a, '--json'])).results[0].files[0].cochange).toEqual([{ path: b, support: 3, confidence: 0.75 }]);
+    expect(cli(['map', 'query', a])).toContain('schema.sql (support 3, confidence 0.75)');
+  });
+  it('reads only available diffs in a shallow clone and extends the cache after deepening', async () => {
+    const repo = repoWith({ a: '0', b: '0' });
+    for (const v of ['1', '2', '3']) commit(repo, { a: v, b: v });
+    const shallow = join(top, 'shallow');
+    sh(top, 'clone', '-q', '--depth=2', 'file://' + repo, shallow);
+    expect(file(await history(shallow), 'a').cochange).toEqual([]);
+    sh(shallow, 'fetch', '-q', '--unshallow');
+    const full = await history(shallow);
+    expect(full.history).toMatchObject({ read: 3, reused: 1 });
+    expect(file(full, 'a').cochange).toEqual([{ path: 'b', support: 4, confidence: 1 }]);
+  });
 });
