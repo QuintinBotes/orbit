@@ -251,6 +251,20 @@ describe('judgeSastResult', () => {
     return p;
   }
 
+  it('compares duplicate and shifted findings, reports fixes, and keeps an unreadable baseline conservative (#317)', () => {
+    const res = (ids: string[]) => ({ checkId: 'sast', status: 'PASSED', artifacts: [{ path: sarifFile(ids.map((id) => ({ ruleId: id, level: 'error', partialFingerprints: { primaryLocationLineHash: id }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/app.ts' }, region: { startLine: 12 } } }] }))) }] });
+    const read = (ids: string[]) => parseSarif(readFileSync(res(ids).artifacts[0]!.path, 'utf8'));
+    const base = read(['old', 'fixed']);
+    const candidate = read(['old', 'new']);
+    candidate[0]!.line = 77;
+    const v = judgeSastResult(res(['old', 'new']), 'sast', policy, 0, { base, candidate });
+    expect(v.classification?.blocking.map((f) => f.rule)).toEqual(['new']);
+    expect(v.comparison?.existing.map((f) => f.rule)).toEqual(['old']);
+    expect(v.comparison?.fixed.map((f) => f.rule)).toEqual(['fixed']);
+    expect(judgeSastResult(res(['old']), 'sast', policy, 0, { base, candidate: read(['old']) }).status).toBe('PASSED');
+    expect(judgeSastResult(res(['old']), 'sast', policy, 0, { base: null, candidate: read(['old']) })).toMatchObject({ status: 'FAILED', note: expect.stringContaining('unavailable') });
+  });
+
   it('has nothing to say about a check that did not run', () => {
     expect(judgeSastResult(null, 'sast', policy, 0)).toEqual({ checkId: 'sast', status: null, sarif: false, classification: null, note: null });
     expect(judgeSastResult(undefined, 'sast', policy, 0).sarif).toBe(false);

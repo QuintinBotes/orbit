@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { defaultConfig } from '../../../src/policy/config.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOrbitError } from '../../../src/core/errors.ts';
@@ -70,6 +72,19 @@ function layout() {
 }
 
 describe('profileForWorker', () => {
+  it('denies a custom SSH signing key to workers and checks', () => {
+    const l = layout();
+    execFileSync('git', ['init', '-q', l.repo]);
+    const key = join(l.r, 'custom-controller-key');
+    for (const [name, value] of [['gpg.format', 'ssh'], ['user.signingkey', key + '.pub']] as const) execFileSync('git', ['-C', l.repo, 'config', name, value]);
+    const snapshot = snapshotFor({ repoRoot: l.repo });
+    snapshot.config.delivery = { ...defaultConfig().delivery, commit: { sign: true } };
+    const common = { snapshot, worktree: l.worktree, homeDir: l.home };
+    const worker = profileForWorker({ ...common, workerDir: l.workerDir, provider: 'claude', claudeConfigDir: l.claudeDir });
+    const check = profileForCheck({ ...common, check: checkFor() });
+    for (const profile of [worker, check]) expect(profile.denyReadPaths).toEqual(expect.arrayContaining([key, key + '.pub']));
+  });
+
   it('lets a Claude worker write only its worktree, worker dir, private tmp and Claude config dir', () => {
     const l = layout();
     const p = profileForWorker({

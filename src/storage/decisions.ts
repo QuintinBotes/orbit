@@ -85,12 +85,26 @@ export function decisionsPath(runDir: string): string {
  */
 export function recordDecision(db: OrbitDb, runDir: string, input: NewDecision, clock: Clock, opts: { actor?: string } = {}): DecisionRecord {
   assertNoTransaction(db, 'recordDecision');
+  const { record, fresh } = storeDecision(db, input, clock, opts);
+  const id = record.id;
+
+  try {
+    if (fresh || !mirroredIds(runDir).has(id)) appendLine(runDir, record);
+  } catch (err) {
+    // The row is durable; the caller can retry with this id or run syncDecisionsMirror.
+    throw new OrbitError('INTERNAL', `decision ${id} was recorded but ${DECISIONS_FILE} could not be appended: ${(err as Error).message}`, { decisionId: id, runDir }, { cause: err });
+  }
+  return record;
+}
+
+/** Store a decision with its event. Callers grouping it with other rows sync the file mirror after commit. */
+export function storeDecision(db: OrbitDb, input: NewDecision, clock: Clock, opts: { actor?: string } = {}): { record: DecisionRecord; fresh: boolean } {
   if (!input.kind || !input.summary) throw new OrbitError('INTERNAL', 'a decision needs a kind and a summary');
   const id = input.id ?? newId('dec');
   const dataJson = input.data === undefined ? null : JSON.stringify(input.data);
   const now = clock.now();
 
-  const { record, fresh } = db.tx(() => {
+  return db.tx(() => {
     const existing = db.get<DecisionRow>('SELECT * FROM decisions WHERE id = ?', id);
     if (existing) {
       const same =
@@ -106,14 +120,6 @@ export function recordDecision(db: OrbitDb, runDir: string, input: NewDecision, 
     appendEvent(db, input.runId, 'decision.recorded', opts.actor ?? 'controller', { decision_id: id, kind: input.kind }, now);
     return { record: toRecord(db.get<DecisionRow>('SELECT * FROM decisions WHERE id = ?', id)!), fresh: true };
   });
-
-  try {
-    if (fresh || !mirroredIds(runDir).has(id)) appendLine(runDir, record);
-  } catch (err) {
-    // The row is durable; the caller can retry with this id or run syncDecisionsMirror.
-    throw new OrbitError('INTERNAL', `decision ${id} was recorded but ${DECISIONS_FILE} could not be appended: ${(err as Error).message}`, { decisionId: id, runDir }, { cause: err });
-  }
-  return record;
 }
 
 export function getDecision(db: OrbitDb, id: string): DecisionRecord | null {

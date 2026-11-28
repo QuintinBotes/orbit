@@ -14,6 +14,7 @@
 import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { OrbitError } from '../core/errors.ts';
+import { visibleIssueText } from '../core/text.ts';
 import { canonicalJson } from '../core/hash.ts';
 import type { ScopeReport } from '../evidence/types.ts';
 import type { PolicySnapshot } from './types.ts';
@@ -81,7 +82,8 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
 
   const isInstruction = compileGlobs(INSTRUCTION_FILE_GLOBS, { nocase: true });
   // Files the protections already cover are handled as forbidden, not twice.
-  const instructionFiles = changes.map((c) => c.path).filter((p) => isInstruction(p) && !isProtected(p)).sort();
+  const changedInstructions = changes.map((c) => c.path).filter(isInstruction).sort();
+  const instructionFiles = changedInstructions.filter((p) => !isProtected(p));
   const goalGlobs = input.contractAllowedPaths ?? config.scope.allowed_paths;
   const instructionUnnamed = instructionFiles.filter((p) => !globsName(goalGlobs, p));
   const forbidden: string[] = [];
@@ -111,6 +113,14 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
 
   const textChanges = changes.filter((c) => !binary.has(c.path));
   const diffs = await perFileDiffs(repoRoot, base, cand, textChanges.map((c) => c.path));
+  const instructionHidden = [];
+  for (const path of changedInstructions) {
+    const added = addedLineNumbers(diffs.get(path) ?? '');
+    if (!added.size) continue;
+    const content = (await git(repoRoot, ['cat-file', 'blob', `${cand}:${path}`])).toString('utf8');
+    const lines = visibleIssueText(content).lines.filter((line) => added.has(line));
+    if (lines.length) instructionHidden.push({ path, lines });
+  }
   for (const p of forcedText) linesByPath.set(p, (linesByPath.get(p) ?? 0) + countPatchLines(diffs.get(p) ?? ''));
   // A committed generated file a check rebuilds (a bundle) is not authored change (#157): its lines are reported apart.
   // It is generated when the frozen policy names it, or when it is marked generated in both trees, so the candidate
@@ -148,6 +158,7 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
     symlinks_escaping: symlinks,
     weakening_signals: weakening,
     visual_baseline_changes: visual,
+    ...(instructionHidden.length ? { instruction_files_hidden_text: instructionHidden } : {}),
     ...(instructionFiles.length > 0 ? { instruction_files_changed: instructionFiles } : {}),
     ...(instructionUnnamed.length > 0 ? { instruction_files_unnamed: instructionUnnamed } : {}),
   };
@@ -484,6 +495,18 @@ async function perFileDiffs(repoRoot: string, base: string, cand: string, paths:
     flush();
   }
   return out;
+}
+
+function addedLineNumbers(patch: string): Set<number> {
+  const added = new Set<number>();
+  let next: number | null = null;
+  for (const line of patch.split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) next = Number(hunk[1]);
+    else if (next !== null && line.startsWith('+')) added.add(next++);
+    else if (next !== null && line.startsWith(' ')) next++;
+  }
+  return added;
 }
 
 /** Added plus deleted lines in one file's patch, counting only lines inside hunks. */

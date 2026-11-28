@@ -3,6 +3,7 @@
  * Markdown file, or the body of an issue of this repository, and says whether `orbit run --issue` would take it as a
  * spec. No model is called and nothing is written.
  */
+import { visibleIssueText } from '../../core/text.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { OrbitError } from '../../core/errors.ts';
@@ -36,6 +37,7 @@ function count(n: number, one: string, many = `${one}s`): string {
 export async function specCheckCommand(args: Args, ctx: CliContext): Promise<number> {
   const [target] = args.expect(1);
   let body: string;
+  let issueTitle: string | undefined;
   let prefix = '';
   let name: string;
   let source: Record<string, unknown>;
@@ -45,6 +47,7 @@ export async function specCheckCommand(args: Args, ctx: CliContext): Promise<num
     const config = loadCommandPolicy(repo, ctx.cwd, args.str('policy'), {});
     const issue = await readIssue({ ref: parseIssueRef(target!), reader: await issueReader(ctx, repo, config) });
     body = issue.body;
+    issueTitle = issue.title;
     prefix = `issue ${issue.repo}#${issue.number}: `;
     name = `the body of issue ${issue.repo}#${issue.number}`;
     source = { issue: { repo: issue.repo, number: issue.number, updated_at: issue.updatedAt } };
@@ -58,6 +61,17 @@ export async function specCheckCommand(args: Args, ctx: CliContext): Promise<num
   }
   // The cap `orbit run --issue` applies: a longer body is refused before it is checked.
   if (body.length > ISSUE_BODY_MAX_CHARS) throw new OrbitError('SCHEMA_INVALID', `${name} is ${body.length} characters; Orbit runs a spec of at most ${ISSUE_BODY_MAX_CHARS}`);
+  if (issueTitle !== undefined) {
+    const clean = visibleIssueText(body);
+    const title = visibleIssueText(issueTitle);
+    const comments = clean.counts.comment_chars + title.counts.comment_chars;
+    const invisible = clean.counts.invisible_chars + title.counts.invisible_chars;
+    if (comments || invisible) {
+      ctx.io.err(`${prefix}removed hidden text (${count(comments, 'HTML comment character')}, ${count(invisible, 'invisible character')})\n`);
+      source.hidden_text = { comment_chars: comments, invisible_chars: invisible };
+    }
+    body = clean.text;
+  }
   const check = checkSpec(body);
   const scenarios = scenariosOf(check.parsed);
   if (args.bool('json')) {

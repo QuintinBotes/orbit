@@ -19,6 +19,7 @@ import { OrbitError } from '../core/errors.ts';
 import { sha256 } from '../core/hash.ts';
 import { redact } from '../core/redact.ts';
 import { authorize } from '../policy/authorize.ts';
+import { boundedBody, evidenceSections, type PrEvidence } from './pr-evidence.ts';
 import { assertDeliverable, assertRecordedBindings, verifyCandidateTree } from './gate.ts';
 import { assertTaskBranch, createDeliveryCommit, deliveryRef, findDeliveryCommit, lsRemoteBranch, pushBranch, readControllerIdentity, reconcilePush, remoteHost, resolveRemoteUrl } from './git.ts';
 
@@ -27,6 +28,7 @@ export interface DeliveryReport {
   title: string;
   /** The final report summary; becomes the PR body (after redaction). */
   summary: string;
+  details?: PrEvidence;
 }
 
 export interface DeliverInput {
@@ -39,6 +41,8 @@ export interface DeliverInput {
   client: GitHubClient;
   clock: Clock;
   report: DeliveryReport;
+  implementers?: readonly string[];
+  orbitVersion?: string;
   /** The worktree's tree as captured now, when the controller has just re-captured it. */
   currentTree?: string;
   expectedCheckConfigHash?: string;
@@ -109,7 +113,7 @@ export async function deliver(input: DeliverInput): Promise<DeliveryResult> {
   const lastParent = (last?.target as { parent?: string } | null)?.parent;
   const parent = (last && last.treeHash === tree && lastParent) || (last?.receipt as { commit?: string } | null)?.commit || candidate.parentSha;
   const identity = input.identity ?? (await readControllerIdentity(run.repoRoot, input.git));
-  const message = commitMessage(run, input.report);
+  const message = commitMessage(run, input.report, input.snapshot.config.delivery.commit, identity, input.orbitVersion, input.implementers);
   const timeMs = clock.now();
   const ref = deliveryRef(run.id, tree, parent);
 
@@ -117,7 +121,7 @@ export async function deliver(input: DeliverInput): Promise<DeliveryResult> {
     { runId: run.id, kind: 'commit', idempotencyKey: `deliver:${run.id}:commit:${parent}:${tree}`, target: { branch, tree, parent }, candidateId: candidate.id, treeHash: tree },
     {
       execute: async () => {
-        const commit = await createDeliveryCommit({ repoRoot: run.repoRoot, tree, parent, message, identity, timeMs, ref, ...input.git });
+        const commit = await createDeliveryCommit({ repoRoot: run.repoRoot, tree, parent, message, identity, timeMs, ref, sign: input.snapshot.config.delivery.commit?.sign ?? false, ...input.git });
         return { commit, tree };
       },
       // A commit object is local and the pinned ref says whether we made it before the receipt was lost.
@@ -225,12 +229,18 @@ function firstLine(s: string): string {
   return s.split('\n')[0]!.trim();
 }
 
-function commitMessage(run: DeliveryRun, report: DeliveryReport): string {
+export function commitMessage(run: DeliveryRun, report: DeliveryReport, config?: PolicySnapshot['config']['delivery']['commit'], identity?: GitIdentity, version?: string, providers: readonly string[] = []): string {
   const subject = redact(firstLine(report.title || run.goal || `Orbit run ${run.id}`)).slice(0, 72);
-  return `${subject || `Orbit run ${run.id}`}\n\nOrbit run: ${run.id}\n`;
+  const trailers = [];
+  if (config?.attribution === 'trailer') {
+    trailers.push(`Orbit-Version: ${version ?? 'unknown'}`);
+    for (const p of [...new Set(providers)].sort()) if (/^[\w.-]+$/.test(p)) trailers.push(`Orbit-Implementer: ${p}`);
+  }
+  if (config?.signoff && identity) trailers.push(`Signed-off-by: ${identity.name} <${identity.email}>`);
+  return `${subject || `Orbit run ${run.id}`}\n\nOrbit run: ${run.id}\n${trailers.length ? '\n' + trailers.join('\n') + '\n' : ''}`;
 }
 
-function pullRequestBody(i: { run: DeliveryRun; report: DeliveryReport; commit: string; tree: string; evidence: DeliveryEvidence }): string {
+export function pullRequestBody(i: { run: DeliveryRun; report: DeliveryReport; commit: string; tree: string; evidence: DeliveryEvidence }): string {
   // The target is the run's own repository, so only secrets are removed (no publication-guard terms apply).
   const summary = redact(i.report.summary.trim());
   const body = [
@@ -242,5 +252,9 @@ function pullRequestBody(i: { run: DeliveryRun; report: DeliveryReport; commit: 
     `Tree: ${i.tree}`,
     `Evidence verdict: ${i.evidence.verdict} (bound to this tree)`,
   ].join('\n');
+  if (i.report.details) {
+    const binding = body.slice(summary.length).trim();
+    return boundedBody([summary, i.report.details.template, ...evidenceSections(i.report.details), binding], BODY_MAX);
+  }
   return body.length > BODY_MAX ? `${body.slice(0, BODY_MAX)}\n[truncated]` : body;
 }

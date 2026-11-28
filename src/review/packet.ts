@@ -490,7 +490,7 @@ ${security.exceptions.length > 0 ? `- security exceptions listed in policy (stil
 - scope: allowed_paths_pass=${scope.allowed_paths_pass}; files=${scope.changed_files}; lines=${scope.changed_lines}${scope.generated_lines ? `; generated_lines=${scope.generated_lines} (not counted)` : ''}; within_size_limits=${scope.within_size_limits}; lockfile_changed=${scope.lockfile_changed}
 - forbidden paths changed: ${red(scope.forbidden_paths_changed.join(', ') || 'none')}
 - out of scope paths changed: ${red(scope.out_of_scope_paths_changed.join(', ') || 'none')}
-- dependency manifests changed: ${red(scope.dependency_manifest_changed.join(', ') || 'none')}
+${(scope.instruction_files_hidden_text ?? []).map((f) => `- hidden text on added lines in ${red(f.path)}: ${f.lines.join(', ')}\n`).join('')}- dependency manifests changed: ${red(scope.dependency_manifest_changed.join(', ') || 'none')}
 - visual baseline changes: ${red(scope.visual_baseline_changes.join(', ') || 'none')}
 
 ### Checks

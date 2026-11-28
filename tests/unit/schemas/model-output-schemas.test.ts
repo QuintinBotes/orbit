@@ -442,8 +442,9 @@ describe('role-specific shape', () => {
   });
 
   it('builds the spec section 10 question-quality rules into each question', () => {
-    const q = ((loadFile('inquisitor').properties as Node).questions as Node).items as Node;
-    const p = q.properties as Node;
+    const defs = loadFile('inquisitor').$defs as Node;
+    const q = defs.flatQuestion as Node;
+    const p = Object.fromEntries(Object.entries(q.properties as Node).map(([key, value]) => [key, defs[String((value as Node).$ref).split('/').at(-1)!]]));
     expect((p.changes as Node).minItems).toBe(1);
     expect(((p.changes as Node).items as Node).enum).toEqual(['implementation', 'proof', 'authority', 'scope']);
     expect((p.evidence as Node).minItems).toBe(1);

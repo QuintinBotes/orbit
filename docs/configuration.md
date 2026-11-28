@@ -701,7 +701,7 @@ static_security:
 Severity and exception rules for the static security gate. Every secret-scan
 finding has a severity: credentials for an account, a cloud or a signing
 identity (private keys, cloud keys, GitHub, GitLab, model provider and
-payment tokens) are `critical`, any other detected secret is `high`. SAST
+payment tokens) are `critical`, any other detected secret is `high`. The baseline retains the rule, file and scanner fingerprint or flagged line hash for each SARIF finding. The candidate report shows new, pre-existing and fixed findings. Only new findings are evaluated against blocking severities and exceptions. If the base SARIF is unavailable, Orbit evaluates every candidate finding. SAST
 checks (`category: sast`) that write SARIF (`*.sarif` or `*.sarif.json`) to
 `$ORBIT_ARTIFACTS_DIR` are judged by finding: severity comes from the
 `security-severity` score when the tool writes one (9.0 and up critical, 7.0
@@ -725,10 +725,20 @@ an exception for that rule and path waives it.
 delivery:
   provider: github       # github | fake
   pull_request: draft    # draft | ready | none
+  pull_request_body: full    # full | minimal
+  commit:
+    sign: false
+    signoff: false
+    attribution: none       # none | trailer
   max_ci_repair_cycles: 3   # may not exceed scheduler.hard_limits.ci_repair_cycles
   ci_timeout_minutes: 60
   require_ci: false
 ```
+
+The full pull request body includes criterion-level evidence, checks, browser journeys, review findings, assumptions and residual risks. Headings from the base revision's pull request template precede those sections. Choose `minimal` for the compact run summary.
+
+Signing applies to delivery commits, including a delivery after rebase. Configure Git's `gpg.format` and `user.signingkey` on the controller. Doctor and run startup check whether that identity can sign without an interactive prompt. Sign-off uses the controller's Git identity. Trailer attribution records the Orbit version and each provider that ran an implementation session.
+
 
 Delivery uses `git` and the `gh` CLI with the controller's `GH_TOKEN` only; a
 worker never sees it. With `require_ci: false`, "no CI observed" is reported as

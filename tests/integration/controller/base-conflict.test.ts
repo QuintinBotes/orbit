@@ -3,7 +3,8 @@
 // A base that moved without conflicting changes is no obstacle. With actions.rebase_task_branch the reviewed
 // candidate is rebased onto the new base, evidence and reviews are invalidated and the run verifies again.
 import { afterEach, describe, expect, it } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Controller } from '../../../src/controller/loop.ts';
 import { listDecisions } from '../../../src/storage/decisions.ts';
@@ -19,12 +20,12 @@ afterEach(() => {
   for (const l of labs.splice(0)) l.close();
 });
 
-function deliveryLab(rebase = false): { l: Lab; remote: string } {
+function deliveryLab(rebase = false, signed = false): { l: Lab; remote: string } {
   const l = makeLab({
     tweak: (c) => {
       c.mode = 'autonomous-delivery';
       c.actions = { ...c.actions, commit: true, push_task_branch: true, open_pull_request: true, read_ci_logs: true, repair_ci: true, rebase_task_branch: rebase };
-      c.delivery = { ...c.delivery, provider: 'fake', require_ci: false };
+      c.delivery = { ...c.delivery, provider: 'fake', require_ci: false, ...(signed ? { commit: { sign: true, signoff: true, attribution: 'trailer' } } : {}) };
     },
   });
   labs.push(l);
@@ -34,6 +35,14 @@ function deliveryLab(rebase = false): { l: Lab; remote: string } {
   git(l.repo, 'push', '-q', 'origin', 'main');
   git(l.repo, 'config', 'user.name', 'Acme Controller');
   git(l.repo, 'config', 'user.email', 'controller@acme.test');
+  if (signed) {
+    const key = join(l.base, 'delivery-key');
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    writeFileSync(key + '.allowed', 'controller@acme.test ' + readFileSync(key + '.pub', 'utf8'));
+    git(l.repo, 'config', 'gpg.format', 'ssh');
+    git(l.repo, 'config', 'user.signingkey', key);
+    git(l.repo, 'config', 'gpg.ssh.allowedSignersFile', key + '.allowed');
+  }
   return { l, remote };
 }
 
@@ -76,7 +85,7 @@ describe.skipIf(!canStripTypes)('controller: a moved base branch', () => {
   }, 90_000);
 
   it('with actions.rebase_task_branch a base that moved is rebased onto: a new candidate is verified and reviewed again, then delivered as a fast-forward of the task branch, to one pull request', async () => {
-    const { l, remote } = deliveryLab(true);
+    const { l, remote } = deliveryLab(true, true);
     writeScenario(l, baseScenario({ implementer: [implementMul('*')] }));
     const run = startLabRun(l);
     const moved = moveRemoteBase(l, remote, 'README.md', 'acme calculator\n');
@@ -106,6 +115,12 @@ describe.skipIf(!canStripTypes)('controller: a moved base branch', () => {
     // A fast-forward of what was pushed first, and one pull request throughout.
     const pushes = l.db().all<{ commit_sha: string }>("SELECT commit_sha FROM actions WHERE run_id = ? AND kind = 'push' AND state = 'SUCCEEDED' ORDER BY created_at, rowid", run.id).map((r) => r.commit_sha);
     expect(pushes).toHaveLength(2);
+    for (const sha of pushes) {
+      expect(() => git(l.repo, 'verify-commit', sha)).not.toThrow();
+      const message = git(l.repo, 'show', '-s', '--format=%B', sha);
+      expect(message).toContain('Orbit-Implementer: claude');
+      expect(message).toContain('Signed-off-by: Acme Controller <controller@acme.test>');
+    }
     expect(git(l.repo, 'merge-base', '--is-ancestor', pushes[0]!, pushes[1]!) === '').toBe(true);
     const state = new FakeGitHub({ statePath: join(l.repo, '.orbit', 'fake-github.json') }).state as unknown as { creates: number; prs: unknown[] };
     expect(state.creates).toBe(1);

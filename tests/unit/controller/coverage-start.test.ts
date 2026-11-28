@@ -42,6 +42,15 @@ describe('start paths', () => {
 });
 
 describe('startRun', () => {
+  it('keeps a typed goal exactly as entered, including literal comments and formatting characters', () => {
+    const goal = 'Document <!-- literal --> and the text a\u200db.';
+    const db = openDb(':memory:');
+    try {
+      const run = startRun({ db, repoRoot: tmp(), goal, config: defaultConfig('autonomous') });
+      expect(getRun(db, run.id).goal).toBe(goal);
+    } finally { db.close(); }
+  });
+
   it('freezes the policy read-only before the run row that names it exists, and records the actor', () => {
     const repo = tmp();
     const db = openDb(':memory:');

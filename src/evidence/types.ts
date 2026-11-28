@@ -70,6 +70,7 @@ export interface ScopeReport {
   weakening_signals: { path: string; signal: string; detail: string; conditional_in_new_file?: true }[];
   visual_baseline_changes: string[];
   /** Only when an instruction file changed (INSTRUCTION_FILE_GLOBS, issue #235): the changed paths, sorted. */
+  instruction_files_hidden_text?: { path: string; lines: number[] }[];
   instruction_files_changed?: string[];
   /** Those of them that no entry of the goal's scope names (a catch-all names nothing): held when a partner changed them. */
   instruction_files_unnamed?: string[];
@@ -136,6 +137,7 @@ export interface AssumptionEvidence {
 
 /** Spec §11 example shape, extended with the bindings. */
 export interface EvidenceReport {
+  sast?: { check: string; comparison: import('../controller/security.ts').SastComparison | null; note: string | null }[];
   task_id: string;
   run_id: string;
   attempt: number;

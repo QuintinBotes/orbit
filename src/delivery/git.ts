@@ -13,6 +13,7 @@
  * - Everything is argv-based (no shell), and `ls-remote` is matched on the full
  *   ref name because git matches patterns against the tail of a ref.
  */
+import { signingSettings } from './signing.ts';
 import type { ExecResult } from '../core/exec.ts';
 import { execCapture } from '../core/exec.ts';
 import { OrbitError } from '../core/errors.ts';
@@ -110,6 +111,7 @@ export async function readControllerIdentity(repoRoot: string, opts: GitOptions 
 }
 
 export interface DeliveryCommitInput extends GitOptions {
+  sign?: boolean;
   repoRoot: string;
   /** The reviewed tree: the one evidence and review are bound to. */
   tree: string;
@@ -145,7 +147,12 @@ export async function createDeliveryCommit(input: DeliveryCommitInput): Promise<
     GIT_COMMITTER_EMAIL: identity.email,
     GIT_COMMITTER_DATE: when,
   });
-  const res = await git(repoRoot, ['commit-tree', tree, '-p', parent, '-F', '-'], { ...input, env, input: message.endsWith('\n') ? message : `${message}\n` });
+  const signing = input.sign ? signingSettings(repoRoot, input.env ?? process.env) : null;
+  if (signing) {
+    env.GNUPGHOME = (input.env ?? process.env).GNUPGHOME;
+    env.SSH_AUTH_SOCK = (input.env ?? process.env).SSH_AUTH_SOCK;
+  }
+  const res = await git(repoRoot, [...(signing?.args ?? []), 'commit-tree', ...(signing ? ['-S'] : []), tree, '-p', parent, '-F', '-'], { ...input, env, input: message.endsWith('\n') ? message : `${message}\n` });
   if (res.exitCode !== 0) throw fail('git commit-tree', res);
   const commit = res.stdout.trim();
   if (!isObjectId(commit)) throw new OrbitError('GIT_FAILED', `commit-tree printed an unexpected value: ${res.stdout.trim().slice(0, 80)}`);

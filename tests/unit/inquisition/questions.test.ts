@@ -1,7 +1,9 @@
+import { openDb } from '../../../src/storage/db.ts';
+import { applyInterviewAnswers } from '../../../src/inquisition/interview-answers.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isOrbitError } from '../../../src/core/errors.ts';
 import { getDecision, readDecisionsMirror } from '../../../src/storage/decisions.ts';
-import { ANSWER_DECISION_KIND, answerQuestion, classifyQuestion, criteriaBlockedByQuestions, isHumanActor, openQuestions, persistQuestion, validateQuestion } from '../../../src/inquisition/questions.ts';
+import { ANSWER_DECISION_KIND, orderQuestions, answerQuestion, classifyQuestion, criteriaBlockedByQuestions, isHumanActor, openQuestions, persistQuestion, validateQuestion } from '../../../src/inquisition/questions.ts';
 import { getQuestion, listQuestions } from '../../../src/inquisition/store.ts';
 import { RUN, goodQuestion, setup, type Env } from './helpers.ts';
 
@@ -261,5 +263,40 @@ describe('answerQuestion (orbit decide)', () => {
     } catch (err) {
       expect(isOrbitError(err, 'NOT_FOUND')).toBe(true);
     }
+  });
+});
+
+describe('dependent questions (#335)', () => {
+  for (const shared of [false, true]) {
+    it(`asks about expiry only when the owner chooses a shared link (shared=${shared})`, () => {
+      env = setup();
+      const { db, clock, runDir } = env;
+      const mode = goodQuestion({ key: 'export', question: 'Which export mode should be used?' });
+      const expiry = goodQuestion({ key: 'expiry', question: 'When should the shared link expire?', when: { question: 'export', option: mode.options[1]!.label } });
+      expect(orderQuestions([expiry, mode])).toEqual([mode, expiry]);
+      const parent = persistQuestion(db, RUN, 'clarify', mode, clock).question;
+      const child = persistQuestion(db, RUN, 'clarify', expiry, clock, { when: { parent_id: parent.id, option: mode.options[1]!.label } }).question;
+      expect(openQuestions(db, RUN).map((q) => q.id)).toEqual([parent.id]);
+      answerQuestion(db, runDir, parent.id, mode.options[shared ? 1 : 0]!.label, 'alice', clock);
+      expect(openQuestions(db, RUN).map((q) => q.id)).toEqual(shared ? [child.id] : []);
+      expect(getQuestion(db, child.id)).toMatchObject({ status: shared ? 'open' : 'withdrawn', answer: null, answeredBy: null });
+      expect(getDecision(db, `dec-branch-${child.id}`)?.kind).toBe('question.branch');
+      const reopened = openDb(db.path);
+      try {
+        expect(openQuestions(reopened, RUN).map((q) => q.id)).toEqual(shared ? [child.id] : []);
+        if (shared) answerQuestion(reopened, runDir, child.id, expiry.options[0]!.label, 'alice', clock);
+        const after = applyInterviewAnswers(reopened, RUN, runDir, env.snap, clock);
+        expect(after?.assumptions.filter((a) => a.statement.startsWith('Owner decision'))).toHaveLength(shared ? 2 : 1);
+        expect(applyInterviewAnswers(reopened, RUN, runDir, env.snap, clock)).toBeNull();
+      } finally { reopened.close(); }
+    });
+  }
+  it('rejects an unknown option and a cycle before persisting the group', () => {
+    const a = goodQuestion({ key: 'a' });
+    const b = goodQuestion({ key: 'b', when: { question: 'a', option: 'missing' } });
+    expect(() => orderQuestions([a, b])).toThrow(/unknown option missing/);
+    b.when!.option = a.options[0]!.label;
+    a.when = { question: 'b', option: b.options[0]!.label };
+    expect(() => orderQuestions([a, b])).toThrow(/cycle/);
   });
 });

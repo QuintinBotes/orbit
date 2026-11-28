@@ -6,6 +6,7 @@
  * calls no model except with --probe (tiny requests, a few cents), and never
  * prints a credential or a private term.
  */
+import { signingProblem } from '../../delivery/signing.ts';
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { randomInt } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -964,6 +965,8 @@ export async function browserIsolationCheck(input: BrowserIsolationInput): Promi
 
 async function checkDelivery(p: Probe): Promise<DoctorCheck> {
   const { config, ctx } = p;
+  const signError = signingProblem(config, p.repo ?? ctx.cwd, ctx.env);
+  if (signError) return fail('delivery', 'delivery', 'The controller could not sign a delivery commit', 'a usable Git signing key', signError);
   if (!deliversThroughGithub(config)) return pass('delivery', 'delivery', `not required: ${config.delivery.provider === 'fake' ? 'delivery uses the fake provider' : `mode ${config.mode} does not deliver`}`);
   // The presence checks are the ones `orbit run` applies at admission (controller/delivery-env.ts).
   const missing = deliveryEnvironmentProblem(config, ctx.env);

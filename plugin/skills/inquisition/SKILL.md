@@ -61,3 +61,5 @@ With no run, the grill stays in this conversation: work through the procedure ab
 ## Reading the result
 
 Summarise under the headings Decisions (with evidence), Assumptions left unverified and Remaining questions, which are also the decision record's headings. A non-zero exit prints an error code; report it as printed.
+
+Ask independent, material questions together. When an answer determines whether a follow-up applies, record the parent answer and run `orbit questions <run-id>` again before asking the follow-up. A retired branch is not an owner decision.

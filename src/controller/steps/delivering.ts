@@ -8,10 +8,14 @@
  * no external action: the reviewed candidate commit is left on a local
  * `orbit/<run>` branch and the run succeeds once the completion gate holds.
  */
+import { listWorkers } from '../../storage/workers.ts';
+import { orbitVersionOf } from '../run-store.ts';
 import { join } from 'node:path';
 import { atomicWriteJson } from '../../core/fsx.ts';
 import { appendEvent } from '../../storage/events.ts';
 import { OrbitError, isOrbitError } from '../../core/errors.ts';
+import { evidenceSections, templateHeadings } from '../../delivery/pr-evidence.ts';
+import { buildFinalReport } from '../report.ts';
 import { git, treeOf } from '../../evidence/git.ts';
 import { isFresh } from '../../evidence/freshness.ts';
 import { currentEvidenceReport, setCandidateStatus, type EvidenceReportRecord } from '../../evidence/store.ts';
@@ -22,7 +26,7 @@ import type { ReviewRecord } from '../../review/types.ts';
 import { DELIVERY_MODES } from '../../policy/config.ts';
 import type { OrbitConfig } from '../../policy/types.ts';
 import { ActionLedger } from '../../delivery/actions.ts';
-import { deliver, type DeliveryResult } from '../../delivery/deliver.ts';
+import { deliver, type DeliveryReport, type DeliveryResult } from '../../delivery/deliver.ts';
 import { performRelease, resolveDeploy, type ReleaseResult } from '../../delivery/release.ts';
 import { FakeGitHub, GhCliClient, type GitHubClient } from '../../delivery/github.ts';
 import { githubRepoFromUrl, resolveRemoteUrl } from '../../delivery/git.ts';
@@ -56,7 +60,15 @@ export async function deliveringStep(ctx: RunContext): Promise<StepResult> {
   if (undecided) return undecided;
   // Done means proven (issue #200): each criterion audited and probed on its own, each MUST quoted, the documents and the
   // pull request body checked against the candidate. An open result goes to repair; nothing is delivered before.
-  const proof = await proveDone(ctx, cand, DELIVERY_MODES.has(ctx.run.mode) ? deliverySummary(ctx) : null);
+  const full = DELIVERY_MODES.has(ctx.run.mode) && ctx.snapshot.config.delivery.pull_request_body !== 'minimal' && ctx.snapshot.config.delivery.pull_request !== 'none';
+  const issue = readIssueGoal(ctx.runDir);
+  const draft: DeliveryReport = { title: contract.objective, summary: deliverySummary(ctx) };
+  if (full) {
+    draft.summary = issue ? `Closes #${issue.number}\n\n${contract.objective}` : contract.objective;
+    draft.details = { contract, reviewId: review.id, template: await templateHeadings(ctx.run.repoRoot, ctx.run.baseRevision!), report: buildFinalReport(ctx.db, ctx.run, { runDir: ctx.runDir, clock: ctx.clock, snapshot: ctx.snapshot }) };
+  }
+  const draftText = draft.details ? [draft.summary, draft.details.template, ...evidenceSections(draft.details)].filter(Boolean).join('\n\n') : draft.summary;
+  const proof = await proveDone(ctx, cand, DELIVERY_MODES.has(ctx.run.mode) ? draftText : null);
   if (proof) return proof;
 
   if (!DELIVERY_MODES.has(ctx.run.mode)) {
@@ -71,6 +83,8 @@ export async function deliveringStep(ctx: RunContext): Promise<StepResult> {
     return complete(ctx, tree, { branch, commit: cand.commitSha, delivery: 'local branch; no external action in this mode' });
   }
 
+  // The proof gate may just have recorded the audit outcomes the PR needs to show.
+  if (draft.details && proofApplies(ctx, contract)) draft.details.report = buildFinalReport(ctx.db, ctx.run, { runDir: ctx.runDir, clock: ctx.clock, snapshot: ctx.snapshot });
   const client = await githubClient(ctx);
   const ledger = new ActionLedger(ctx.db, ctx.clock, { runDir: ctx.runDir, actor: ctx.ownerId });
   let result: DeliveryResult;
@@ -84,7 +98,10 @@ export async function deliveringStep(ctx: RunContext): Promise<StepResult> {
       ledger,
       client,
       clock: ctx.clock,
-      report: { title: contract.objective, summary: deliverySummary(ctx) },
+      implementers: listWorkers(ctx.db, { runId: ctx.run.id, role: 'implementer' }).filter((w) => w.spawnedAt !== null).map((w) => w.provider),
+      orbitVersion: orbitVersionOf(ctx.run),
+      report: draft,
+
     });
   } catch (err) {
     if (isOrbitError(err, 'STALE_EVIDENCE')) return move(ctx, 'VERIFYING', `delivery refused by the freshness gate: ${err.message}`);

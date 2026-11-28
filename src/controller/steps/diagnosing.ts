@@ -84,7 +84,10 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     return finishRun(ctx, 'EXHAUSTED', `non-progress: ${stalled.decision.reason}`, { outcome });
   }
 
-  const failures = listFailures(ctx.db, ctx.run.id).filter((f) => f.candidateId === cand.id);
+  const allFailures = listFailures(ctx.db, ctx.run.id).filter((f) => f.candidateId === cand.id);
+  const judgedChecks = new Set(currentEvidenceReport(ctx.db, ctx.run.id, cand.id)?.report.sast?.filter((v) => v.comparison).map((v) => v.check));
+  const rawSast = new Set(listCheckRuns(ctx.db, { runId: ctx.run.id, candidateId: cand.id }).filter((r) => judgedChecks.has(r.checkId)).map((r) => r.id));
+  const failures = allFailures.filter((f) => !f.sourceId || !rawSast.has(f.sourceId));
   const primary: FailureRecord | null = failures.find((f) => f.source !== 'flaky_check') ?? failures[0] ?? null;
   const fingerprint = primary?.fingerprint ?? `verdict:${cand.id}`;
   // The hard cap never moves: with no attempt left, a diagnosis would be spend without a use.

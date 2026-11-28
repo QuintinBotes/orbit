@@ -17,6 +17,7 @@
  * interchangeable or absent, so "acme corp" also catches "Acme-Corp" and
  * "acmecorp"; that only ever blocks more.
  */
+import { stripInvisible } from '../core/text.ts';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -193,10 +194,8 @@ function compileRegexTerm(source: string): RegExp | null {
  * selectors) and control characters other than whitespace stops a term from
  * being split invisibly. Removal can only join text, so it only adds matches.
  */
-const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000e-\u001f\u007f-\u009f]/gu;
-
 function sanitize(text: string): string {
-  return text.normalize('NFKC').replace(INVISIBLE, '');
+  return stripInvisible(text.normalize('NFKC'));
 }
 
 function home(env: Env = process.env): string {

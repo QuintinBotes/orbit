@@ -6,7 +6,7 @@ import { OrbitError } from '../core/errors.ts';
 import { canonicalJson, hashObject } from '../core/hash.ts';
 import { newId } from '../core/ids.ts';
 import { redact, redactForProvider, redactValue } from '../core/redact.ts';
-import { getDecision, recordDecision, type DecisionRecord } from '../storage/decisions.ts';
+import { getDecision, recordDecision, syncDecisionsMirror, type DecisionRecord } from '../storage/decisions.ts';
 import { appendEvent } from '../storage/events.ts';
 import { finishWorker, isWorkerActive, listWorkers, markWorkerRunning, planWorker, type FinishedWorkerState, type WorkerRecord } from '../storage/workers.ts';
 import { recordUsage } from '../routing/usage.ts';
@@ -22,6 +22,7 @@ import { snapshotHash } from '../policy/snapshot.ts';
 import type { PolicySnapshot } from '../policy/types.ts';
 import { mentionsIrreversible, riskCategoriesInText } from './heuristics.ts';
 import {
+  orderQuestions, settleFollowUps,
   ANSWER_DECISION_KIND,
   classifyQuestion,
   isHumanActor,
@@ -54,7 +55,7 @@ import {
   listFailures,
   listHypotheses,
   listLedger,
-  listQuestions,
+  getQuestion, listQuestions,
   resolveAmendment,
   type AmendmentRecord,
   type LedgerRecord,
@@ -809,6 +810,7 @@ function redactEntry(e: NewLedgerEntry): NewLedgerEntry {
  */
 export function commitPlan(ctx: InquisitionContext, input: CommitInput): Committed {
   const { db, clock } = ctx;
+  const toPersist = orderQuestions([...input.plan.questions.map((q) => q.question), ...input.questions.map((q) => q.draft)]);
   // Decision text and data may quote what a worker read; the decisions.jsonl mirror is for people and reports, so nothing secret goes in.
   const decisions = input.plan.decisions.map((d) => {
     const summary = redact(d.summary);
@@ -817,15 +819,23 @@ export function commitPlan(ctx: InquisitionContext, input: CommitInput): Committ
   });
   const questions: QuestionRecord[] = [];
   const rejectedQuestions: Committed['rejectedQuestions'] = [];
-  const toPersist = [...input.plan.questions.map((q) => q.question), ...input.questions.map((q) => q.draft)];
-  for (const q of toPersist) {
-    try {
-      questions.push(persistQuestion(db, ctx.runId, input.trigger.mode, q, clock, { contract: ctx.contract, actor: 'inquisition' }).question);
-    } catch (err) {
-      if (err instanceof OrbitError && err.code === 'SCHEMA_INVALID') rejectedQuestions.push({ question: q.question, problems: (err.details?.problems as string[] | undefined) ?? [err.message] });
-      else throw err;
+  const keyed = new Map<string, QuestionRecord>();
+  db.tx(() => {
+    for (const q of toPersist) {
+      try {
+        const parent = q.when ? keyed.get(q.when.question) : null;
+        if (q.when && !parent) throw new OrbitError('SCHEMA_INVALID', `parent question ${q.when.question} was rejected`);
+        const saved = persistQuestion(db, ctx.runId, input.trigger.mode, q, clock, { contract: ctx.contract, actor: 'inquisition', ...(parent && q.when ? { when: { parent_id: parent.id, option: q.when.option } } : {}) }).question;
+        if (q.key) keyed.set(q.key, saved);
+        questions.push(saved);
+      } catch (err) {
+        if (err instanceof OrbitError && err.code === 'SCHEMA_INVALID') rejectedQuestions.push({ question: q.question, problems: (err.details?.problems as string[] | undefined) ?? [err.message] });
+        else throw err;
+      }
     }
-  }
+    settleFollowUps(db, ctx.runId, clock);
+  });
+  if (toPersist.some((q) => q.when)) syncDecisionsMirror(db, ctx.runDir, ctx.runId);
   const existing = listLedger(db, ctx.runId);
   const ledger: LedgerRecord[] = [];
   const marker = `trigger:${input.trigger.key}`;
@@ -894,7 +904,7 @@ function reusableOutput(prior: readonly WorkerRecord[]): { output: InquisitorOut
  */
 export function questionForUncovered(ctx: InquisitionContext, trigger: Trigger, blocked: readonly string[], continuing: readonly string[], contract: GoalContract): QuestionRecord | null {
   if (blocked.length === 0) return null;
-  const covered = new Set(openQuestions(ctx.db, ctx.runId).filter((q) => q.material).flatMap((q) => q.affected));
+  const covered = new Set(listQuestions(ctx.db, ctx.runId).filter((q) => q.material && (q.status === 'open' || q.status === 'deferred')).flatMap((q) => q.affected));
   const ids = blocked.filter((b) => !covered.has(b));
   if (ids.length === 0) return null;
   // The same ask often appears twice (the planner's question and the assumption recording it, "AS-1: ...").
@@ -1008,7 +1018,6 @@ export async function runInquisition(input: RunInquisitionInput): Promise<Inquis
   const allExperiments = [...plan.experiments, ...(absorbed?.experiments ?? [])];
   const blocked = new Set<string>(plan.blockedCriteria);
   for (const b of absorbed?.blocks ?? []) blocked.add(b);
-  for (const q of absorbed?.questions ?? []) if (!q.settled && (q.draft.material || classifyQuestion(q.draft, { contract: ctx.contract }).material)) q.blocks.forEach((b) => blocked.add(b));
   // Judgement was needed and never arrived: the criteria this inquiry is about do not proceed on a guess.
   const failedClosed = needed && output === null;
   if (failedClosed) {
@@ -1041,6 +1050,10 @@ export async function runInquisition(input: RunInquisitionInput): Promise<Inquis
   // Risk-review mode produces the impact register (spec S10.3): one decision per inquiry, keyed by the trigger, so a re-run records nothing new.
   const impactRegister = recordImpactRegister({ db: ctx.db, clock: ctx.clock, runId: ctx.runId, runDir: ctx.runDir, policy, inquiry: ctx.inquiry }, trigger);
   // Applying amendments may have changed the contract; blocking is recomputed on it (an added criterion is independent work).
+  for (const saved of committed.questions) {
+    const q = getQuestion(ctx.db, saved.id);
+    if (q.material && (q.status === 'open' || q.status === 'deferred')) acIds(q.affected, committed.contract).forEach((id) => blocked.add(id));
+  }
   const after = blockingDisposition({ blocked: [...blocked], contract: committed.contract, mode: policy.mode, supportedCriteria: ctx.supportedCriteria, dependsOn: ctx.dependsOn });
   // Every blocked criterion waits on a question a person can answer (`orbit questions`); one the rules and the
   // worker left without a question gets one built from the trigger, never a guessed answer.
@@ -1068,7 +1081,7 @@ export async function runInquisition(input: RunInquisitionInput): Promise<Inquis
     plan: { ...finalPlan, ...after },
     decisions: committed.decisions,
     impactRegister,
-    questions: committed.questions,
+    questions: committed.questions.map((q) => getQuestion(ctx.db, q.id)).filter((q) => q.status === 'open'),
     rejectedQuestions: [...(absorbed?.rejectedQuestions ?? []).map(({ question, problems }) => ({ question, problems })), ...committed.rejectedQuestions],
     ledger: committed.ledger,
     experiments: allExperiments,

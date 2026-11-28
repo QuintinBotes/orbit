@@ -126,3 +126,5 @@ Follow-ups from the review of the first implementation:
 - `orbit spec check` refuses a file over 16 000 characters, as it refuses an
   issue body of that size. The command is new in this release, so no released
   behaviour changed.
+
+Issue #311 separates the original GitHub body hash used for edit detection from the visible text frozen for planning. The issue checker uses the same cleaning rules and records removal counts.

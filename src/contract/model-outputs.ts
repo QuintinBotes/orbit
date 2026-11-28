@@ -200,6 +200,8 @@ export interface ReviewOutput {
 export type InquisitionMode = 'clarify' | 'challenge' | 'reconcile' | 'diagnose' | 'risk-review' | 'decision-record';
 
 export interface InquisitorQuestion {
+  key?: string;
+  when?: { question: string; option: string } | null;
   question: string;
   changes: ('implementation' | 'proof' | 'authority' | 'scope')[];
   evidence: string[];

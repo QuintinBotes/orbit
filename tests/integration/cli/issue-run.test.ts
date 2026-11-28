@@ -131,10 +131,11 @@ describe('orbit spec check', () => {
 
   it('checks the body of an issue, read through the reader, and says which', async () => {
     const l = lab();
-    issues(l).put({ number: 42, body: SPEC });
+    issues(l).put({ number: 42, body: SPEC + '\n<!--note-->\u200b' });
     issues(l).put({ number: 43, body: 'Make it better.' });
     const ok = await cli(l, ['spec', 'check', '#42', '--policy', l.configPath]);
     expect(ok.code, ok.err).toBe(0);
+    expect(ok.err).toContain('11 HTML comment characters, 1 invisible character');
     expect(ok.out).toContain('issue acme/app#42: spec check passed');
     const bad = await cli(l, ['spec', 'check', 'acme/app#43', '--policy', l.configPath]);
     expect(bad.code).toBe(4);

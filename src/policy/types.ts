@@ -356,6 +356,8 @@ export interface OrbitConfig {
     };
   };
   delivery: {
+    commit?: { sign?: boolean; signoff?: boolean; attribution?: 'none' | 'trailer' };
+    pull_request_body?: 'full' | 'minimal';
     provider: 'github' | 'fake';
     pull_request: 'draft' | 'ready' | 'none';
     max_ci_repair_cycles: number;

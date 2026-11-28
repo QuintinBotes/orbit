@@ -30,7 +30,7 @@ import type { UiRunResult } from '../ui/types.ts';
 import type { ExplorationResult } from '../ui/explore.ts';
 import { checkRunnerFor, homeOf, toolchainCacheRootFor, type RunContext } from './context.ts';
 import { staticSecurityGate, uiGate, type GateResult } from './gates.ts';
-import { judgeSastResult, sastCheckIds, scanCandidateSecrets, type SastVerdict, type SecretScanResult } from './security.ts';
+import { judgeSastResult, sastSnapshot, sastCheckIds, scanCandidateSecrets, type SastVerdict, type SecretScanResult } from './security.ts';
 import { exploreCandidate, explorationEnabled, explorationUnverified } from './exploration.ts';
 import { collectFailBefore } from './fail-before.ts';
 
@@ -145,14 +145,25 @@ export async function collectVerificationEvidence<S = never>(ctx: RunContext, ca
     policy: staticPolicy,
     now: judgedAt,
   });
-  const sastVerdicts = sastCheckIds(snapshot).map((id) => judgeSastResult(results.find((r) => r.checkId === id) ?? null, id, staticPolicy, judgedAt));
+  const baseline = readJsonIfExists<BaselineReport>(join(ctx.runDir, BASELINE_FILE));
+  const sastVerdicts = await Promise.all(sastCheckIds(snapshot).map(async (id) => {
+    const result = results.find((r) => r.checkId === id);
+    const baseFindings = baseline?.baseTree === base.treeHash && baseline.policyHash === ctx.run.policyHash ? baseline.checks.find((c) => c.checkId === id)?.sast_findings ?? null : null;
+    const candidate = result ? await sastSnapshot(result, ctx.run.repoRoot, cand.commitSha) : null;
+    return judgeSastResult(result, id, staticPolicy, judgedAt, { base: baseFindings, candidate });
+  }));
   const security = staticSecurityGate({ scan, sast: sastVerdicts.map((v) => ({ checkId: v.checkId, status: v.status })) });
   gate(security);
 
   // The evidence report, bound to tree, check configuration and policy.
   const uiResults: UiResultInput[] = uiResult ? toEvidenceUi(uiResult) : [];
-  const evaluation = evaluateEvidence({ contract, candidate: cand, checkResults: results, uiResults, scope, snapshot, uiRequired, base, runDir: ctx.runDir, failBefore });
+  const judgedResults = results.map((r) => {
+    const v = sastVerdicts.find((s) => s.checkId === r.checkId && s.sarif);
+    return v?.status === 'PASSED' || v?.status === 'FAILED' ? { ...r, status: v.status as 'PASSED' | 'FAILED' } : r;
+  });
+  const evaluation = evaluateEvidence({ contract, candidate: cand, checkResults: judgedResults, uiResults, scope, snapshot, uiRequired, base, runDir: ctx.runDir, failBefore });
   const report = evaluation.report;
+  if (sastVerdicts.length) report.sast = sastVerdicts.map((v) => ({ check: v.checkId, comparison: v.comparison ?? null, note: v.note }));
   const failReasons = [...evaluation.failReasons];
   const disclose = (text: string): void => {
     if (!report.unverified.includes(text)) report.unverified.push(text);
@@ -164,7 +175,7 @@ export async function collectVerificationEvidence<S = never>(ctx: RunContext, ca
   // A dependency audit that could not run on this candidate is unverified, never silently a pass (a blocking one stopped the install).
   if (install.audit && install.audit.blocking.length === 0 && install.audit.summary) disclose(install.audit.summary);
   // Waived or advisory SAST findings, and SARIF that could not be read, are disclosed with the evidence.
-  for (const v of sastVerdicts) if (v.note && (!v.classification || v.classification.excepted.length > 0 || v.classification.advisory.length > 0)) disclose(v.note);
+  for (const v of sastVerdicts) if (v.note && (v.comparison !== undefined || !v.classification || v.classification.excepted.length > 0 || v.classification.advisory.length > 0)) disclose(v.note);
   if (security.status === 'fail') {
     report.verdict = 'FAIL';
     failReasons.push(...security.reasons);

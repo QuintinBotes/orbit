@@ -28,9 +28,10 @@ import { spawn } from 'node:child_process';
 import { atomicWrite, atomicWriteJson, readJsonIfExists } from '../core/fsx.ts';
 import { execCapture } from '../core/exec.ts';
 import picomatch from 'picomatch';
+import { sha256 } from '../core/hash.ts';
 import { redact } from '../core/redact.ts';
 import { git, gitEnv } from '../evidence/git.ts';
-import { defaultStaticSecurity } from '../policy/config.ts';
+import { defaultStaticSecurity, sastCheckIds as categorizedSast } from '../policy/config.ts';
 import type { PolicySnapshot, StaticSecurityConfig, StaticSeverity } from '../policy/types.ts';
 import { exceptionExpiryMs } from '../review/resolve.ts';
 
@@ -247,6 +248,7 @@ export function classifyStaticFindings<F extends { file: string | null; rule: st
 // SAST output (SARIF)
 
 export interface SastFinding {
+  identity?: string;
   file: string | null;
   line: number | null;
   rule: string;
@@ -284,7 +286,12 @@ export function parseSarif(text: string): SastFinding[] {
       const uri = loc?.physicalLocation?.artifactLocation?.uri;
       const line = loc?.physicalLocation?.region?.startLine;
       const message = typeof (res.message as { text?: unknown })?.text === 'string' ? String((res.message as { text: string }).text) : '';
+      const partial = res.partialFingerprints;
+      const fingerprints = partial && typeof partial === 'object' ? Object.entries(partial).filter(([, v]) => typeof v === 'string' && v.length).sort(([a], [b]) => a.localeCompare(b)) : [];
+      const snippet = (loc?.physicalLocation?.region as { snippet?: { text?: string } } | undefined)?.snippet?.text;
+      const identity = fingerprints.length ? 'sarif-' + sha256(JSON.stringify(fingerprints)) : typeof snippet === 'string' && snippet.trim() ? 'line-' + sha256(snippet.trim()) : undefined;
       out.push({
+        ...(identity ? { identity } : {}),
         file: typeof uri === 'string' ? uri.replace(/^file:\/\//, '').replace(/^\.\//, '') : null,
         line: typeof line === 'number' ? line : null,
         rule: ruleId,
@@ -309,7 +316,60 @@ function severityFromScore(score: number): StaticSeverity {
   return 'low';
 }
 
+type SastResult = { checkId: string; status: string | null; artifacts?: readonly { path: string; kind?: string }[] };
+
+function readFindings(result: SastResult | null | undefined): SastFinding[] | null {
+  if (!result || (result.status !== 'PASSED' && result.status !== 'FAILED')) return null;
+  const files = (result.artifacts ?? []).map((a) => a.path).filter((path) => /\.sarif(?:\.json)?$/i.test(path));
+  return files.length ? files.flatMap((path) => parseSarif(readFileSync(path, 'utf8'))) : null;
+}
+
+/** Hash the flagged source line from the immutable Git tree when the scanner supplies no identity. */
+export async function sastSnapshot(result: SastResult, repo: string, revision: string): Promise<SastFinding[] | null> {
+  let findings;
+  try { findings = readFindings(result); } catch { return null; }
+  if (!findings) return null;
+  const files = new Map<string, string[]>();
+  for (const f of findings) {
+    if (f.identity || !f.line || !f.file || f.file.startsWith('/') || f.file.split('/').includes('..')) continue;
+    if (!files.has(f.file)) {
+      try { files.set(f.file, (await git(repo, ['cat-file', 'blob', `${revision}:${f.file}`])).split(/\r?\n/)); }
+      catch { files.set(f.file, []); }
+    }
+    const line = files.get(f.file)![f.line - 1]?.trim();
+    if (line) f.identity = 'line-' + sha256(line);
+  }
+  return findings;
+}
+
+export interface SastComparison {
+  added: SastFinding[];
+  existing: SastFinding[];
+  fixed: SastFinding[];
+}
+
+/** Match multisets: a second copy of an existing finding is still new. */
+function compareFindings(current: SastFinding[], base: SastFinding[]): SastComparison {
+  const key = (f: SastFinding) => JSON.stringify([f.rule, f.file, f.identity, f.severity]);
+  const available = new Map<string, SastFinding[]>();
+  for (const f of base) {
+    if (!f.identity) continue;
+    const k = key(f);
+    const bucket = available.get(k);
+    if (bucket) bucket.push(f);
+    else available.set(k, [f]);
+  }
+  const existing: SastFinding[] = [];
+  const added: SastFinding[] = [];
+  for (const f of current) {
+    if (f.identity && available.get(key(f))?.pop()) existing.push(f);
+    else added.push(f);
+  }
+  return { added, existing, fixed: [...available.values()].flat() };
+}
+
 export interface SastVerdict {
+  comparison?: SastComparison | null;
   checkId: string;
   /**
    * The status the static security gate should judge. A failed check whose
@@ -333,21 +393,25 @@ export function judgeSastResult(
   checkId: string,
   policy: StaticSecurityConfig,
   now: number | undefined,
+  comparison?: { base: SastFinding[] | null; candidate: SastFinding[] | null },
 ): SastVerdict {
   if (!result) return { checkId, status: null, sarif: false, classification: null, note: null };
   const files = (result.artifacts ?? []).map((a) => a.path).filter((p) => /\.sarif(?:\.json)?$/i.test(p));
-  if (files.length === 0 || (result.status !== 'PASSED' && result.status !== 'FAILED')) return { checkId, status: result.status, sarif: false, classification: null, note: null };
-  const findings: SastFinding[] = [];
+  if (files.length === 0 || (result.status !== 'PASSED' && result.status !== 'FAILED')) return { checkId, status: result.status, sarif: false, classification: null, note: comparison ? `SAST check ${checkId}: candidate comparison unavailable; its exit status stands` : null };
+  let findings: SastFinding[];
   try {
-    for (const f of files) findings.push(...parseSarif(readFileSync(f, 'utf8')));
+    findings = comparison?.candidate ?? files.flatMap((f) => parseSarif(readFileSync(f, 'utf8')));
   } catch (err) {
     return { checkId, status: result.status, sarif: false, classification: null, note: `SAST check ${checkId}: SARIF output unreadable (${(err as Error).message}); its exit status stands` };
   }
-  const c = classifyStaticFindings(findings, policy, now);
+  const difference = comparison?.base && comparison.candidate ? compareFindings(comparison.candidate, comparison.base) : null;
+  const c = classifyStaticFindings(difference?.added ?? findings, policy, now);
   const status = c.blocking.length > 0 ? 'FAILED' : 'PASSED';
   const bits = [`${c.blocking.length} blocking`, `${c.advisory.length} advisory`, `${c.excepted.length} waived`];
   const waived = c.excepted.slice(0, 10).map((e) => `${e.finding.rule} at ${e.finding.file ?? '?'} (${e.reason})`);
-  return { checkId, status, sarif: true, classification: c, note: `SAST check ${checkId}: ${bits.join(', ')} finding(s) under static_security${waived.length ? `; waived: ${waived.join('; ')}` : ''}` };
+  if (difference) bits.push(`${difference.existing.length} pre-existing`, `${difference.fixed.length} fixed`);
+  else if (comparison) bits.push('base comparison unavailable');
+  return { ...(comparison ? { comparison: difference } : {}), checkId, status, sarif: true, classification: c, note: `SAST check ${checkId}: ${bits.join(', ')} finding(s) under static_security${waived.length ? `; waived: ${waived.join('; ')}` : ''}` };
 }
 
 async function runGitleaks(bin: string, input: SecretScanInput, files: string[], reportPath: string): Promise<SecretScanResult> {
@@ -495,5 +559,5 @@ const SAST_ID = /^(sast|semgrep|codeql|bandit|static[-_]?analysis|security[-_]sc
 
 /** Check ids the policy defines as static analysis (SAST). The policy has no separate field, so the id names it. */
 export function sastCheckIds(snapshot: PolicySnapshot): string[] {
-  return Object.keys(snapshot.config.checks).filter((id) => SAST_ID.test(id)).sort();
+  return [...new Set([...categorizedSast(snapshot), ...Object.keys(snapshot.config.checks).filter((id) => SAST_ID.test(id))])].sort();
 }
