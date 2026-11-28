@@ -1,3 +1,4 @@
+import { sastCheckIds, sastSnapshot, type SastFinding } from '../controller/security.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Clock } from '../core/clock.ts';
@@ -436,6 +437,7 @@ async function auditCandidate(ctx: RunnerContext & { candidate: Candidate; regis
 export type BaseFailureClassification = 'environment' | 'incomplete' | 'misconfigured' | 'missing-target';
 
 export interface BaselineCheckEntry {
+  sast_findings?: SastFinding[];
   checkId: string;
   mandatory: boolean;
   status: CheckStatus;
@@ -606,6 +608,14 @@ export async function runBaseline(input: RunBaselineInput): Promise<BaselineOutc
       excerpt: r.excerpt,
       log: r.logPath,
     }));
+    const staticChecks = new Set(sastCheckIds(snapshot));
+    for (const [i, result] of results.entries()) {
+      if (!staticChecks.has(result.checkId)) continue;
+      const findings = await sastSnapshot(result, input.repoRoot, baseRevision);
+      if (!findings) continue;
+      entries[i]!.sast_findings = findings;
+      if (findings.length && result.status === 'FAILED') entries[i]!.status = 'PASSED';
+    }
     const decisive = (e: BaselineCheckEntry): boolean => e.status === 'PASSED' || e.status === 'FAILED' || e.status === 'TIMEOUT';
     // An ERROR did not produce a check result, but it is still a failure that the baseline classifier must see: in
     // particular, a command the runner could not start is an environment failure, never a pre-existing failure.

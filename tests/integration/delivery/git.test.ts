@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { signingSettings, signingProblem } from '../../../src/delivery/signing.ts';
+import { defaultConfig } from '../../../src/policy/config.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -97,6 +101,27 @@ describe('createDeliveryCommit', () => {
     git(lab.work, ['config', 'gpg.program', '/usr/bin/false']);
     const commit = await createDeliveryCommit({ repoRoot: lab.work, tree: c.treeHash, parent: lab.base, message: 'm', identity: ident, timeMs: 1_700_000_000_000 });
     expect(git(lab.work, ['rev-parse', `${commit}^{tree}`])).toBe(c.treeHash);
+  });
+});
+
+describe('controller SSH delivery signing (#319)', () => {
+  it('verifies the signed commit against the trusted key and preserves its tree', async () => {
+    const key = join(lab.work, '.git', 'ephemeral-signing-key');
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const allowed = key + '.allowed';
+    writeFileSync(allowed, `${ident.email} ${readFileSync(key + '.pub', 'utf8')}`);
+    for (const [k, v] of [['gpg.format', 'ssh'], ['user.signingkey', key], ['gpg.ssh.allowedSignersFile', allowed]]) git(lab.work, ['config', k!, v!]);
+    const c = lab.candidate('signed');
+    const config = defaultConfig();
+    config.mode = 'autonomous-delivery';
+    config.delivery.commit = { sign: true };
+    expect(signingProblem(config, lab.work)).toBeNull();
+    const commit = await createDeliveryCommit({ repoRoot: lab.work, tree: c.treeHash, parent: lab.base, message: 'signed', identity: ident, timeMs: 1_700_000_000_000, sign: true });
+    expect(() => git(lab.work, ['verify-commit', commit])).not.toThrow();
+    expect(git(lab.work, ['rev-parse', `${commit}^{tree}`])).toBe(c.treeHash);
+    expect(signingSettings(lab.work).paths).toContain(key);
+    git(lab.work, ['config', 'user.signingkey', key + '.missing']);
+    expect(signingProblem(config, lab.work)).toMatch(/user.signingkey/);
   });
 });
 

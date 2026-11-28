@@ -350,7 +350,7 @@ describe('static security', () => {
   it('reads a SAST check\'s SARIF: a blocking finding fails the gate, an advisory one is disclosed with the evidence', async () => {
     const { writeFileSync } = await import('node:fs');
     const sarif = (level: string) => JSON.stringify({ runs: [{ results: [{ ruleId: 'js/x', level, message: { text: 'm' } }] }] });
-    for (const [level, status, disclosed] of [['error', 'fail', false], ['warning', 'pass', true]] as const) {
+    for (const [level, status] of [['error', 'fail'], ['warning', 'pass']] as const) {
       const s = setup({ sast: true });
       const path = join(lab.base, `out-${level}.sarif`);
       writeFileSync(path, sarif(level));
@@ -361,7 +361,7 @@ describe('static security', () => {
       if (!('evidence' in out)) throw new Error('stopped');
       expect(out.evidence.security.status, level).toBe(status);
       expect(out.evidence.sast[0]?.sarif).toBe(true);
-      expect(out.evidence.report.unverified.some((u) => u.startsWith('SAST check semgrep:')), level).toBe(disclosed);
+      expect(out.evidence.report.unverified.some((u) => u.includes('SAST check semgrep:') && u.includes('base comparison unavailable')), level).toBe(true);
       lab.cleanup();
     }
   });

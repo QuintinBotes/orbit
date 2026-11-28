@@ -35,6 +35,7 @@ import { findVerifiedCandidate, heldSentence, offerAdvice, writeOfferBody } from
 import { blockingQuestions } from '../gates.ts';
 import { listQuestions, withdrawQuestion } from '../../inquisition/store.ts';
 import { detectToolchains } from '../../isolation/toolchains.ts';
+import { applyInterviewAnswers } from '../../inquisition/interview-answers.ts';
 import { applyAmendmentAnswers } from '../../inquisition/amendment-answers.ts';
 import { applySpendAnswer, atCostCap, removeSpendFiles, requestSpend, spendWaitingSentence } from '../spend-request.ts';
 
@@ -296,6 +297,11 @@ export async function holdForSpend(ctx: RunContext): Promise<StepResult | null> 
  */
 function applyAnsweredAmendments(ctx: RunContext): void {
   if (!ctx.policyVerified || !ctx.contract) return;
+  const interview = applyInterviewAnswers(ctx.db, ctx.run.id, ctx.runDir, ctx.snapshot, ctx.clock);
+  if (interview) {
+    ctx.contract = interview;
+    ctx.refresh();
+  }
   const waiting = ctx.db.get("SELECT 1 AS x FROM amendments a JOIN questions q ON q.id = 'q-amd-' || a.id WHERE a.run_id = ? AND a.status = 'pending-approval' AND q.status = 'answered' LIMIT 1", ctx.run.id);
   if (!waiting) return;
   const applied = applyAmendmentAnswers({ db: ctx.db, clock: ctx.clock, runId: ctx.run.id, runDir: ctx.runDir }, { snapshot: ctx.snapshot });

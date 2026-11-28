@@ -310,6 +310,10 @@
       "required": ["provider", "pull_request", "max_ci_repair_cycles", "ci_timeout_minutes", "require_ci"],
       "properties": {
         "provider": { "enum": ["github", "fake"] },
+        "commit": { "type": "object", "additionalProperties": false, "properties": {
+          "sign": { "type": "boolean" }, "signoff": { "type": "boolean" }, "attribution": { "enum": ["none", "trailer"] }
+        } },
+        "pull_request_body": { "enum": ["full", "minimal"] },
         "pull_request": { "enum": ["draft", "ready", "none"] },
         "max_ci_repair_cycles": { "type": "integer", "minimum": 0, "maximum": 100 },
         "ci_timeout_minutes": { "type": "integer", "minimum": 1, "maximum": 10080 },

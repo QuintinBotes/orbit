@@ -137,6 +137,12 @@ export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
     const collected = await collectVerificationEvidence<StepResult>(ctx, cand, { checkoutDir, scope, ...(retryFailedAttempts ? { retryFailedAttempts } : {}), notes: authorizedOnceNotes, checkpoint: () => safePoint(ctx), onGate: (g) => recordGate(ctx, g), exploration: true });
     if ('stopped' in collected) return collected.stopped;
     const { report, evaluation, security, scan } = collected.evidence;
+    for (const verdict of collected.evidence.sast) {
+      for (const f of verdict.classification?.blocking ?? []) {
+        const fingerprint = `sast:${verdict.checkId}:${f.rule}:${f.file ?? '?'}:${f.identity ?? f.line ?? '?'}`;
+        recordFailure(ctx.db, { runId: ctx.run.id, candidateId: cand.id, source: 'check', sourceId: `${cand.id}:${fingerprint}`, fingerprint, excerpt: `${f.severity} ${f.rule} in ${f.file ?? '?'}: ${f.message}`.slice(0, 1000) }, ctx.clock);
+      }
+    }
     if (scopeAdvisory) report.repair_scope = scopeAdvisory;
     if (security.status === 'fail') {
       for (const f of scan.findings) {

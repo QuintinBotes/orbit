@@ -49,6 +49,16 @@ const byId = (r: Report, id: string): Check => {
 };
 
 describe('orbit doctor with working provider CLIs', () => {
+  it('reports the signing-key fix and refuses to start signed delivery with no key', async () => {
+    const config = TEST_CONFIG.replace('mode: autonomous', 'mode: autonomous-delivery') + 'delivery:\n  provider: fake\n  commit: {sign: true}\n';
+    const b = box({ config });
+    const { report } = await doctor(b);
+    expect(byId(report, 'delivery')).toMatchObject({ status: 'fail', fix: expect.stringContaining('user.signingkey') });
+    const run = await b.run(['run', '--goal', 'Add a documented test for the calculator.']);
+    expect(run.code).not.toBe(0);
+    expect(run.stderr).toContain('user.signingkey');
+  });
+
   it('passes every capability it can verify and says what it could not', async () => {
     const b = box();
     const { code, report } = await doctor(b);

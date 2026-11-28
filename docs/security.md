@@ -426,3 +426,10 @@ Report privately through GitHub security advisories, as described in
 [SECURITY.md](../SECURITY.md). Do not open public issues for vulnerabilities.
 
 Goal words from an issue can influence the ordering of files in the repository map. Ranked files provide navigation hints within the frozen tree. The contract and path policy govern edit scope.
+
+
+### Hidden text in issue goals and instruction files
+
+Orbit strips HTML comments outside fenced code examples and invisible formatting and control characters from GitHub issue goals before parsing the specification. Tabs and newlines are preserved. The frozen goal records removal counts and the hash of the original body. `orbit spec check` reports the counts. Goals typed with `--goal` go directly to the controller. Scope inspection records the added line numbers containing hidden text in changed instruction files for independent review. This check covers Markdown text. Collapsed details blocks and white-on-white images require separate inspection.
+
+Delivery signing runs on the controller. When signing is enabled, worker and check sandbox profiles deny the configured SSH signing key and its private counterpart, the signing agent socket and any custom GnuPG home. An installation using the unisolated execution provider has no filesystem sandbox.

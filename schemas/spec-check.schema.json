@@ -21,6 +21,7 @@
         "updated_at": { "type": "string", "description": "When the issue was last updated, as GitHub reports it." }
       }
     },
+    "hidden_text": { "type": "object", "required": ["comment_chars", "invisible_chars"], "properties": { "comment_chars": { "type": "integer", "minimum": 0 }, "invisible_chars": { "type": "integer", "minimum": 0 } } },
     "problems": { "type": "array", "items": { "type": "string" }, "description": "One line per problem, empty when ok." },
     "stories": { "type": "integer", "minimum": 0, "description": "User stories found." },
     "scenarios": { "type": "array", "items": { "type": "string" }, "description": "The keys of the acceptance scenarios (S<story>-<n>), in order." },

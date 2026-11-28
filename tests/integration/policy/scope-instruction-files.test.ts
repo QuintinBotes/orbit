@@ -49,6 +49,12 @@ describe.skipIf(!gitAvailable)('inspectScope: instruction files (#235)', () => {
     return r;
   };
 
+  it('records only added instruction lines with hidden text (#311)', async () => {
+    write('docs/AGENTS.md', 'docs\nvisible\n<!-- hidden\ncontinued -->\nmark\u200bdown\n');
+    const report = await inspect();
+    expect(report.instruction_files_hidden_text).toEqual([{ path: 'docs/AGENTS.md', lines: [3, 4, 5] }]);
+  });
+
   it('lists AGENTS.md at the root and at any depth, and files under .claude/skills', async () => {
     write('AGENTS.md', 'changed\n');
     write('packages/a/b/AGENTS.md', 'new\n');

@@ -34,6 +34,8 @@
         }
       }
     },
+    "sast": { "type": "array", "items": { "type": "object", "required": ["check", "comparison", "note"], "properties": { "check": { "type": "string" }, "comparison": { "type": ["object", "null"] }, "note": { "type": ["string", "null"] } } } },
+    "ui": { "type": "array", "items": { "type": "object", "required": ["journey", "status", "artifacts"], "properties": { "journey": { "type": "string" }, "status": { "type": "string" }, "artifacts": { "type": "array", "items": { "type": "string" } } } } },
     "checks": {
       "type": "array",
       "items": {

@@ -7,6 +7,7 @@
  * says it is data, and the acceptance scenarios become the contract's criteria, each one capped line; the policy, the scope, the checks, the budgets and what the run may write stay what the frozen
  * policy says, whatever the issue says. An issue edited after the run started changes nothing in the run.
  */
+import { visibleIssueText, type HiddenTextCounts } from '../core/text.ts';
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { OrbitError, isOrbitError } from '../core/errors.ts';
@@ -92,6 +93,7 @@ export interface IssueGoal {
   /** sha256 (hex) of the body exactly as it was read. */
   body_sha256: string;
   body_chars: number;
+  hidden_text?: HiddenTextCounts;
   /** GitHub's time of the issue's last update when it was read. */
   updated_at: string;
   /** When Orbit read it (epoch ms). */
@@ -185,19 +187,23 @@ export async function intakeIssue(input: IntakeInput): Promise<IssueGoal> {
     const names = blockers.slice(0, 10).map((b) => (b.repo.toLowerCase() === issue.repo.toLowerCase() ? `#${b.number}` : ref(b.repo, b.number)));
     throw refusal(`issue ${name} is blocked by ${blockers.length === 1 ? 'an open issue' : 'open issues'}: ${names.join(', ')}${blockers.length > names.length ? ', ...' : ''}`, { blocked_by: blockers });
   }
-  const body = issue.body;
+  const raw = issue.body;
+  if (raw.length > ISSUE_BODY_MAX_CHARS) throw refusal(`the body of issue ${name} is ${raw.length} characters; Orbit runs a spec of at most ${ISSUE_BODY_MAX_CHARS}`, { edit_issue: true });
+  const cleaned = visibleIssueText(raw);
+  const title = visibleIssueText(issue.title);
+  const body = cleaned.text;
   // The refusals a person fixes by editing the issue say so (`edit_issue`): the queue hands those issues to a person.
   if (body.trim() === '') throw refusal(`issue ${name} has an empty body: there is no spec to run`, { edit_issue: true });
-  if (body.length > ISSUE_BODY_MAX_CHARS) throw refusal(`the body of issue ${name} is ${body.length} characters; Orbit runs a spec of at most ${ISSUE_BODY_MAX_CHARS}`, { edit_issue: true });
 
   const base = {
     schema: 'orbit.issue-goal/1' as const,
     repo: issue.repo,
     number: issue.number,
     url: issue.url,
-    title: oneLine(issue.title, ISSUE_TITLE_MAX_CHARS),
-    body_sha256: sha256(body),
-    body_chars: body.length,
+    title: oneLine(title.text, ISSUE_TITLE_MAX_CHARS),
+    body_sha256: sha256(raw),
+    body_chars: raw.length,
+    hidden_text: { comment_chars: title.counts.comment_chars + cleaned.counts.comment_chars, invisible_chars: title.counts.invisible_chars + cleaned.counts.invisible_chars },
     updated_at: issue.updatedAt,
     fetched_at: input.now,
     labels: issue.labels.map((l) => oneLine(l, 60)).slice(0, 50),

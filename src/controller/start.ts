@@ -1,8 +1,10 @@
+import { OrbitError } from '../core/errors.ts';
 /**
  * Starting a run and assembling a controller's collaborators. Starting a run
  * freezes the policy first (snapshot, hash, mode 0444) and only then writes
  * the run row that names it, so no run ever exists without its authority.
  */
+import { signingProblem } from '../delivery/signing.ts';
 import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -60,6 +62,8 @@ export interface StartRunInput {
 export function startRun(input: StartRunInput): RunRecord {
   const clock = input.clock ?? systemClock;
   const repoRoot = realpathSync(input.repoRoot);
+  const signError = signingProblem(input.config, repoRoot);
+  if (signError) throw new OrbitError('CONFIG_INVALID', signError);
   const id = input.runId ?? newRunId(clock.now());
   const runDir = join(orbitDir(repoRoot), 'runs', id);
   const snap = snapshotPolicy(input.config, { runId: id, repoRoot, runDir, clock });

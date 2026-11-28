@@ -5,6 +5,8 @@
  *
  * Every issue fixed from #172 on adds a scenario here (FR-002 of #172).
  */
+import { intakeDeliveryScenarios } from './intake-delivery-scenarios.ts';
+import type { FakeIssue } from '../intake/github.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
@@ -45,6 +47,7 @@ export interface LabScenario {
   issue: number;
   title: string;
   goal?: string;
+  sourceIssue?: FakeIssue;
   /** The fake providers' steps, by role (tests/fakes/README.md); roles left out get script.ts defaults. */
   roles: Record<string, object[]>;
   auth?: Parameters<typeof scenario>[1];
@@ -124,6 +127,7 @@ const REVIEWER_EXIT = { outcome: 'no_result', exitCode: 1 };
 const TEST_1_GONE = review('APPROVE', [{ ...TEST_1, severity: 'info', claim: 'TEST-1 no longer holds.', evidence: 'tests/unit/server.test.ts:22 asserts the text for a nested unknown path as well.', suggested_validation: null }]);
 
 export const LAB_SCENARIOS: readonly LabScenario[] = [
+  ...intakeDeliveryScenarios,
   {
     id: 'stale-check-results',
     issue: 278,
@@ -508,7 +512,7 @@ export async function runLabScenario(host: LabHost, s: LabScenario, extra: Parti
       delete hostEnv.CLAUDE_CODE_OAUTH_TOKEN;
       deps.hostEnv = hostEnv;
     }
-    const run = await host.run(lab, s.goal ?? GOAL, deps);
+    const run = await host.run(lab, s.goal ?? GOAL, deps, s.sourceIssue);
     const db = lab.db();
     const e = s.expect;
     const prs = lab.github().state.prs.length;

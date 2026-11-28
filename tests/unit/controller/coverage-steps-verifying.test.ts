@@ -72,7 +72,7 @@ function collected(over: { verdict?: 'PASS' | 'FAIL' | 'INCOMPLETE'; security?: 
   return async (ctx: { run: { id: string } }, cand: ReturnType<typeof addCandidate>) => {
     const real = evaluateEvidence({ contract: lab.ctx().contract!, candidate: cand, checkResults: [], scope: cleanScope(), snapshot: lab.ctx().snapshot });
     const report = { ...real.report, verdict: over.verdict ?? 'PASS' };
-    return { evidence: { report, evaluation: { ...real, report }, security: { status: over.security ?? 'pass', reasons: [], notes: [], evidence: [], gate: 'static_security', passed: (over.security ?? 'pass') === 'pass', onFailure: 'repair-or-block', details: {} }, scan: { findings: over.findings ?? [] } } };
+    return { evidence: { report, evaluation: { ...real, report }, security: { status: over.security ?? 'pass', reasons: [], notes: [], evidence: [], gate: 'static_security', passed: (over.security ?? 'pass') === 'pass', onFailure: 'repair-or-block', details: {} }, sast: [], scan: { findings: over.findings ?? [] } } };
   };
 }
 

@@ -13,6 +13,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FakeIssueReader, type FakeIssue } from '../intake/github.ts';
+import { intakeIssue, issueGoalText } from '../intake/issue.ts';
 import { systemClock } from '../core/clock.ts';
 import { OrbitError } from '../core/errors.ts';
 import { openDb, type OrbitDb } from '../storage/db.ts';
@@ -195,12 +197,15 @@ export class LabHost {
   }
 
   /** Start a run for `goal` and drive it to a terminal state with the real controller loop, in this process. */
-  async run(lab: Lab, goal: string, extra: Partial<ControllerDeps> = {}): Promise<RunRecord> {
+  async run(lab: Lab, goal: string, extra: Partial<ControllerDeps> = {}, sourceIssue?: FakeIssue): Promise<RunRecord> {
     const db = lab.db();
     const registry = new ModelRegistry(db, systemClock);
     registry.seed();
     for (const e of registry.list()) if (e.provider === 'claude' && e.family !== 'fable') registry.markAvailability(e.modelId, 'claude-cli', true, 'validated by the bench lab');
-    const run = startRun({ db, repoRoot: lab.repo, goal, config: lab.config, clock: systemClock });
+    const reader = new FakeIssueReader({ statePath: join(lab.repo, '.orbit', 'fake-github-issues.json') });
+    if (sourceIssue) reader.put(sourceIssue);
+    const issue = sourceIssue ? await intakeIssue({ ref: { repo: null, number: sourceIssue.number }, reader, now: systemClock.now() }) : null;
+    const run = startRun({ db, repoRoot: lab.repo, goal: issue ? issueGoalText(issue) : goal, issue, config: lab.config, clock: systemClock });
     await new Controller({ mode: 'foreground', runId: run.id, deps: { ...this.deps(lab), ...extra }, tickIntervalMs: 20, leaseTtlMs: 30_000, graceMs: 300 }).start();
     return getRun(db, run.id);
   }

@@ -187,7 +187,7 @@ export function defaultConfig(mode: RunMode = DEFAULT_MODE): OrbitConfig {
       block_unresolved_high_impact_findings: true,
       security: { block_severities: ['critical', 'high'], exceptions: [] },
     },
-    delivery: { provider: 'github', pull_request: 'draft', max_ci_repair_cycles: 3, ci_timeout_minutes: 60, require_ci: false },
+    delivery: { provider: 'github', pull_request_body: 'full', pull_request: 'draft', max_ci_repair_cycles: 3, ci_timeout_minutes: 60, require_ci: false },
     verification: { allow_flaky_pass: false, fail_before: 'required', fail_before_timeout_seconds: DEFAULT_FAIL_BEFORE_TIMEOUT_SECONDS, check_parallelism: 1 },
     checks: {},
     ui: null,

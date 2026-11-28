@@ -2,7 +2,7 @@ import type { OrbitDb } from '../storage/db.ts';
 import type { Clock } from '../core/clock.ts';
 import { OrbitError } from '../core/errors.ts';
 import { redact } from '../core/redact.ts';
-import { recordDecision, type DecisionRecord } from '../storage/decisions.ts';
+import { storeDecision, syncDecisionsMirror, type DecisionRecord } from '../storage/decisions.ts';
 import type { GoalContract } from '../contract/types.ts';
 import { wordTokens } from '../contract/wording.ts';
 import { mentionsIrreversible, riskCategoriesInText, type RiskCategory } from './heuristics.ts';
@@ -232,6 +232,7 @@ export function settles(answered: AnsweredAsk, asked: Pick<InquisitorQuestion, '
 }
 
 export interface PersistQuestionOptions extends ClassifyOptions {
+  when?: QuestionRecord['when'];
   actor?: string;
 }
 
@@ -263,14 +264,15 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
   const classification = classifyQuestion(q, opts);
   return db.tx(() => {
     // An answered question is still the answer to that ask: re-asking it would reopen what a person already settled and block the work again.
-    const all = listQuestions(db, runId);
+    const all = listQuestions(db, runId).filter((prior) => prior.when?.parent_id === opts.when?.parent_id && prior.when?.option === opts.when?.option);
     // An open ask is the same question when its options match, or when it concerns a criterion the open one already
     // blocks: inquiries reword the options each time (e2e Nm8 asked one conflict three times), and two open records
     // would split the person's answer. An answered question stays strict (see settles).
     const asked = new Set(q.affected_work.map((w) => w.trim()).filter((w) => AC_ID.test(w)));
-    const open = all.find((o) => o.status === 'open' && sameAsk(o.question, q.question) && (optionKey(o.options) === optionKey(q.options) || o.affected.some((a) => asked.has(a))));
+    const open = all.find((o) => (o.status === 'open' || o.status === 'deferred' || (opts.when && o.status === 'withdrawn')) && sameAsk(o.question, q.question) && (optionKey(o.options) === optionKey(q.options) || o.affected.some((a) => asked.has(a))));
     if (open) {
       // The same ask for further criteria blocks them too.
+      if (open.status !== 'open') return { question: open, created: false, classification };
       return { question: widenQuestionAffected(db, open.id, q.affected_work.map((w) => w.trim()), clock, opts.actor ?? 'controller'), created: false, classification };
     }
     const settled = all.find((o) => o.status === 'answered' && settles(o, q));
@@ -280,6 +282,8 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
     const question = insertQuestion(
       db,
       {
+        ...(q.key ? { key: q.key } : {}),
+        ...(opts.when ? { when: opts.when } : {}),
         runId,
         mode,
         question: r(q.question),
@@ -297,6 +301,50 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
     );
     return { question, created: true, classification };
   });
+}
+
+/** Resolve all references before writing any row, then persist parents before their dependents. */
+export function orderQuestions(drafts: InquisitorQuestion[]): InquisitorQuestion[] {
+  const keyed = new Map<string, InquisitorQuestion>();
+  for (const q of drafts) {
+    if (!q.key) continue;
+    if (keyed.has(q.key)) throw new OrbitError('SCHEMA_INVALID', `duplicate question key ${q.key}`);
+    keyed.set(q.key, q);
+  }
+  const ordered: InquisitorQuestion[] = [];
+  const visiting = new Set<InquisitorQuestion>();
+  const seen = new Set<InquisitorQuestion>();
+  function visit(q: InquisitorQuestion) {
+    if (seen.has(q)) return;
+    if (visiting.has(q)) throw new OrbitError('SCHEMA_INVALID', `question dependency cycle at ${q.key}`);
+    visiting.add(q);
+    if (q.when) {
+      const parent = keyed.get(q.when.question);
+      if (!parent) throw new OrbitError('SCHEMA_INVALID', `unknown parent question ${q.when.question}`);
+      if (!parent.options.some((o) => o.label === q.when!.option)) throw new OrbitError('SCHEMA_INVALID', `unknown option ${q.when.option} on question ${q.when.question}`);
+      visit(parent);
+    }
+    visiting.delete(q);
+    seen.add(q);
+    ordered.push(q);
+  }
+  drafts.forEach(visit);
+  return ordered;
+}
+
+export function settleFollowUps(db: OrbitDb, runId: string, clock: Clock): void {
+  const all = listQuestions(db, runId);
+  const byId = new Map(all.map((q) => [q.id, q]));
+  // Parents are inserted before children. A withdrawn parent retires every subsequent level on its branch.
+  for (const q of all) {
+    if (q.status !== 'deferred' || !q.when) continue;
+    const parent = byId.get(q.when.parent_id);
+    if (!parent || (parent.status !== 'answered' && parent.status !== 'withdrawn')) continue;
+    const active = parent.status === 'answered' && parent.answer === q.when.option;
+    q.status = active ? 'open' : 'withdrawn';
+    db.run('UPDATE questions SET status = ? WHERE id = ? AND status = ?', q.status, q.id, 'deferred');
+    storeDecision(db, { id: `dec-branch-${q.id}`, runId, kind: 'question.branch', summary: `${active ? 'Activated' : 'Retired'} follow-up ${q.id} because parent ${parent.id} ${parent.status === 'withdrawn' ? 'was retired' : 'selected ' + parent.answer}`, data: { question_id: q.id, parent_id: parent.id, required_option: q.when.option, outcome: q.status } }, clock);
+  }
 }
 
 export { isHumanActor };
@@ -330,21 +378,20 @@ export function answerQuestion(db: OrbitDb, runDir: string, id: string, answer: 
   // A person may name the option by its label (the schema uses letters) or repeat its description.
   const matched = existing.options.find((o) => norm(o.label) === norm(text)) ?? existing.options.find((o) => norm(o.description) === norm(text)) ?? null;
   const stored = matched ? matched.label : text;
-  const question = setQuestionAnswer(db, id, stored, by.trim(), clock);
-  // Fixed id: a retry after a crash between the row and the decision finds the same record.
-  const decision = recordDecision(
-    db,
-    runDir,
-    {
-      id: answerDecisionId(id),
-      runId: question.runId,
-      kind: ANSWER_DECISION_KIND,
+  const { question, decision } = db.tx(() => {
+    if (!matched && listQuestions(db, existing.runId).some((q) => q.status === 'deferred' && q.when?.parent_id === id)) {
+      throw new OrbitError('SCHEMA_INVALID', `answer ${id} with one of its options (${existing.options.map((o) => o.label).join(', ')}) so Orbit can determine which follow-up applies`);
+    }
+    const question = setQuestionAnswer(db, id, stored, by.trim(), clock);
+    const { record: decision } = storeDecision(db, {
+      id: answerDecisionId(id), runId: question.runId, kind: ANSWER_DECISION_KIND,
       summary: `${matched ? `chose "${matched.label}"` : 'answered'}: ${question.question}`,
       data: { question_id: id, answer: stored, chosen_option: matched?.label ?? null, free_text: matched === null, answered_by: by.trim(), material: question.material, affected: question.affected, ...(opts.provenance ? { provenance: opts.provenance } : {}) },
-    },
-    clock,
-    { actor: by.trim() },
-  );
+    }, clock, { actor: by.trim() });
+    settleFollowUps(db, existing.runId, clock);
+    return { question, decision };
+  });
+  syncDecisionsMirror(db, runDir, question.runId);
   // The answer to a baseline-exception question is applied to the run's contract here, while the person is answering:
   // "Approve" adds the exception through the amendment rules, anything else leaves the contract alone.
   let baselineException: BaselineApplyOutcome | null = null;

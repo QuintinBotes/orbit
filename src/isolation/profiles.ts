@@ -1,3 +1,4 @@
+import { signingSettings } from '../delivery/signing.ts';
 import { chmodSync, lstatSync, mkdirSync, unlinkSync, type Stats } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -588,6 +589,7 @@ function denyList(opts: { home: string; repoRoot: string; worktree: string; extr
   const repo = canonicalPath(opts.repoRoot);
   const parent = repoParentDenial(repo, opts.home).path;
   return uniq([
+    ...(opts.snapshot.config.delivery?.commit?.sign ? signingSettings(opts.repoRoot).paths.map(canonicalPath) : []),
     ...HOME_DENY_READ.map((rel) => join(opts.home, rel)),
     ...SYSTEM_DENY_READ.map(canonicalPath),
     join(repo, '.orbit'),

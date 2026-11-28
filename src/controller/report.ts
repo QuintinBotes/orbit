@@ -25,6 +25,7 @@ import { listDecisions } from '../storage/decisions.ts';
 import { finishWorker, listWorkers, markWorkerRunning, planWorker, type WorkerRecord } from '../storage/workers.ts';
 import type { OrbitDb } from '../storage/db.ts';
 import type { Clock } from '../core/clock.ts';
+import type { EvidenceReport } from '../evidence/types.ts';
 import { listEvidenceReports } from '../evidence/store.ts';
 import { listFindings, listReviews } from '../review/store.ts';
 import { readSecurityPolicy } from '../review/resolve.ts';
@@ -89,6 +90,8 @@ export interface FinalReport {
    * on the base revision (ADR 0014). Each is absent where the evidence report has none.
    */
   criteria: { id: string; statement: string; mandatory: boolean; status: string; artifacts: string[]; check_wide?: string; fail_before?: ReportFailBefore }[];
+  sast?: EvidenceReport['sast'];
+  ui?: EvidenceReport['ui'];
   checks: { id: string; status: string; exit_code: number | null; flaky: boolean; log: string }[];
   /**
    * Whether the candidate is done (issue #200, FR-012): per criterion its audit verdict and reason and its own fail-before
@@ -367,6 +370,8 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
     original_goal: run.goal,
     objective: contract?.objective ?? null,
     criteria,
+    ...(ev?.report.sast?.length ? { sast: ev.report.sast } : {}),
+    ...(ev?.report.ui.length ? { ui: ev.report.ui } : {}),
     checks: ev?.report.checks.map((c) => ({ id: c.id, status: c.status, exit_code: c.exit_code, flaky: c.flaky, log: c.log })) ?? [],
     ...(proof ? { proof } : {}),
     evidence: ev ? { report_id: ev.id, verdict: ev.verdict, tree_hash: ev.treeHash, candidate_revision: ev.report.candidate_revision } : null,
@@ -651,6 +656,17 @@ export function renderMarkdown(r: FinalReport): string {
   out.push('## Criterion evidence', '', list(r.criteria.map(criterionLine)), '');
   if (r.proof) out.push('## Proof', '', ...proofSection(r.proof), '');
   out.push('## Checks', '', list(r.checks.map((c) => `${c.id}: ${c.status}${c.exit_code !== null ? ` (exit ${c.exit_code})` : ''}${c.flaky ? ', flaky' : ''}, log ${c.log}`)), '');
+  if (r.sast?.length) {
+    out.push('## Static analysis', '');
+    for (const check of r.sast) {
+      out.push(check.note ?? check.check, '');
+      if (!check.comparison) continue;
+      for (const [label, findings] of [['New', check.comparison.added], ['Pre-existing', check.comparison.existing], ['Fixed', check.comparison.fixed]] as const) {
+        for (const f of findings) out.push(`- ${label}: ${f.rule} (${f.severity}) at ${f.file ?? '?'}:${f.line ?? '?'}`);
+      }
+      out.push('');
+    }
+  }
   if (r.evidence) out.push(`Evidence report ${r.evidence.report_id}: ${r.evidence.verdict} on tree ${r.evidence.tree_hash}.`, '');
   out.push('## Reviews', '');
   if (r.reviewer) out.push(reviewerLine(r.reviewer), '');

@@ -114,7 +114,7 @@ describe.skipIf(!canStripTypes)('a run started from an issue', () => {
     const prs = new FakeGitHub({ statePath: join(l.repo, '.orbit', 'fake-github.json') }).state.prs;
     expect(prs).toHaveLength(1);
     expect(prs[0]!.body.startsWith(`Closes #${ISSUE}\n\nOrbit run ${run.id}:`)).toBe(true);
-    expect(prs[0]!.body).toContain('- AC-1 (supported): Given two integers, When `mul(2, 3)` is called, Then it returns 6.');
+    expect(prs[0]!.body).toContain('| AC-1 | Given two integers, When `mul(2, 3)` is called, Then it returns 6. |');
 
     // Exactly one comment on the issue: outcome, failure class, evidence, spend.
     const posted = w.threads.comments(ISSUE);
