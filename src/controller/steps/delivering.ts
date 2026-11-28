@@ -64,7 +64,8 @@ export async function deliveringStep(ctx: RunContext): Promise<StepResult> {
   const issue = readIssueGoal(ctx.runDir);
   const draft: DeliveryReport = { title: contract.objective, summary: deliverySummary(ctx) };
   if (full) {
-    draft.summary = issue ? `Closes #${issue.number}\n\n${contract.objective}` : contract.objective;
+    const intro = `Orbit run ${ctx.run.id}: ${contract.objective}`;
+    draft.summary = issue ? `Closes #${issue.number}\n\n${intro}` : intro;
     draft.details = { contract, reviewId: review.id, template: await templateHeadings(ctx.run.repoRoot, ctx.run.baseRevision!), report: buildFinalReport(ctx.db, ctx.run, { runDir: ctx.runDir, clock: ctx.clock, snapshot: ctx.snapshot }) };
   }
   const draftText = draft.details ? [draft.summary, draft.details.template, ...evidenceSections(draft.details)].filter(Boolean).join('\n\n') : draft.summary;
