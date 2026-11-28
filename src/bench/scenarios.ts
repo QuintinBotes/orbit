@@ -400,6 +400,17 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     expect: { state: 'EXHAUSTED', failureClass: 'model', attempts: 2, reason: 'the failing checks were run twice', decisions: ['repair.same-tree-recheck', 'repair.non-progress'] },
   },
   {
+    id: 'demo-browser-lock-matches-runner',
+    issue: 339,
+    title: 'the demo uses the Playwright installation its own lockfile requires',
+    tweak(c) {
+      const versionCheck = "const assert = require('node:assert/strict'); const lock = require('./package-lock.json'); assert.equal(require('@playwright/test/package.json').version, lock.packages['node_modules/@playwright/test'].version)";
+      c.checks.unit!.command = ['sh', '-c', 'node -e "$1" && exec npm test --silent', 'check-demo-version', versionCheck];
+    },
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+  },
+  {
     id: 'import-directive-not-weakening',
     issue: 64,
     title: 'a line-local import-style lint directive on an import in a new test file is not oracle weakening and costs no repair attempt',

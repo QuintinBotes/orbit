@@ -15,7 +15,7 @@ const RX = '^org[.]chromium[.]Chromium[.]MachPortRendezvousServer[.][0-9]+$';
 const REGISTER = `(allow mach-register (global-name-regex #"${RX}"))`;
 const LOOKUP = `(allow mach-lookup (global-name-regex #"${RX}"))`;
 
-/** srt 0.0.78's quote(): bare words stay bare, anything else is single-quoted with ' spelled '"'"'. */
+/** srt 0.0.83's quote(): bare words stay bare, anything else is single-quoted with ' spelled '"'"'. */
 function quote(args: string[]): string {
   return args.map((a) => (/^[A-Za-z0-9_./:@+,-][A-Za-z0-9_./:=@+,-]*$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`)).join(' ');
 }
@@ -24,7 +24,7 @@ function profile(extra = ''): string {
   return ['(version 1)', '(deny default (with message "orbit_tag"))', '', '; Process permissions', '(allow process-exec)', '(allow process-fork)', '', `(deny file-read* (subpath "/Users/acme/.ssh"))${extra}`].join('\n');
 }
 
-/** The command srt 0.0.78 spawns with {shell: true} on macOS. */
+/** The command srt 0.0.83 spawns with {shell: true} on macOS. */
 function srtCommand(p = profile(), inner = "'/usr/bin/env' 'npx' 'playwright' 'test'"): string {
   return `${quote(['env', 'HTTP_PROXY=http://localhost:4100', '/usr/bin/sandbox-exec', '-p', p, '/bin/bash', '-c'])} ${quote([inner])}`;
 }

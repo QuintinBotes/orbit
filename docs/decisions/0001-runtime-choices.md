@@ -229,6 +229,23 @@ container provider need an image with Playwright's browsers. Exploration
 own sandbox, so under a provider with `privateLoopback` it does not start the
 application and ends `app_failed` with that reason, and doctor says so.
 
+## srt re-verified at 0.0.83 (addendum, 2026-11-28, PRs #205/#106)
+
+The preload's verified version moved from 0.0.78 to 0.0.83
+(`SRT_VERIFIED_VERSION`, both lockfiles). Re-verification, against the
+published packages: `dist/utils/shell-quote.js` is byte-identical, the macOS
+wrapped command keeps the shape `env … /usr/bin/sandbox-exec -p <profile>
+<shell> -c <command>`, the profile still opens `(version 1)` with exactly one
+`(allow process-exec)` line, and the internals Orbit mirrors
+(`getDefaultWritePaths`' defaults, `generateProxyEnvVars`' TMPDIR rule, the
+seccomp vendor layout, the settings subset Orbit writes) are unchanged in
+effect; 0.0.83 additionally drops a home convenience write dir a `denyRead`
+covers, which only narrows what Orbit's reach estimate already
+over-approximates. A real sandboxed command under the unmodified preload
+(both rule sets) ran on macOS with no refusal and writes outside the profile
+denied. Historical measurements above still name the version they were taken
+under.
+
 ## Workers and loopback (addendum, 2026-10-07, issue #31)
 
 Context. In the 0.2.1 retest on a .NET repository (macOS), five of six

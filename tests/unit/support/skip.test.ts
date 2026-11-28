@@ -26,7 +26,7 @@ describe('skipping for a missing capability', () => {
     const down = { ok: false, detail: 'srt could not start a sandboxed command' };
     expect(requiredOnCi(down, {})).toBe(down);
     expect(() => requiredOnCi(down, { CI: '1' })).toThrow(/^srt could not start a sandboxed command; CI provides it/);
-    const up = { ok: true, detail: 'srt 0.0.78' };
+    const up = { ok: true, detail: 'srt 0.0.83' };
     expect(requiredOnCi(up, { CI: 'true' })).toBe(up);
   });
 

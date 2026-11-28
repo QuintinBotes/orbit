@@ -33,7 +33,7 @@ function codeOf(fn: () => unknown): string | undefined {
 /**
  * A Linux-shaped host built from fake tools, so these tests run the same on
  * macOS and Linux: the platform check needs bwrap, socat and rg on PATH and
- * srt's seccomp helper where srt 0.0.78 looks for it.
+ * srt's seccomp helper where srt 0.0.83 looks for it.
  */
 function fakeHost(r: string, srtBody = 'exit 0', opts: { seccomp?: boolean } = {}) {
   const bin = join(r, 'bin');
@@ -477,7 +477,7 @@ describe('SandboxRuntimeIsolation.wrap launcher environment', () => {
 describe('SandboxRuntimeIsolation on Linux without seccomp', () => {
   it('fails closed, because srt would leave every Unix socket reachable', async () => {
     const r = root();
-    const host = fakeHost(r, 'if [ "$1" = "--version" ]; then echo 0.0.78; fi; exit 0', { seccomp: false });
+    const host = fakeHost(r, 'if [ "$1" = "--version" ]; then echo 0.0.83; fi; exit 0', { seccomp: false });
     const iso = new SandboxRuntimeIsolation({ srtPath: host.srt, pathEnv: host.bin, platform: 'linux', settingsDir: host.settingsDir });
     expect(codeOf(() => iso.wrap(['true'], profile(), { cwd: r, env: {} }))).toBe('ISOLATION_UNAVAILABLE');
     const status = await iso.available();
@@ -518,7 +518,7 @@ describe('SandboxRuntimeIsolation.available', () => {
   // Confines the probe the way a sandbox would: the directory of the last
   // argument (the canary) is made read-only before the command runs.
   const FAKE_SRT = [
-    'if [ "$1" = "--version" ]; then echo 0.0.78; exit 0; fi',
+    'if [ "$1" = "--version" ]; then echo 0.0.83; exit 0; fi',
     'if [ "$1" = "--settings" ] && [ -s "$2" ] && [ "$3" = "--" ]; then shift 3; for a; do last="$a"; done; chmod 500 "$(dirname "$last")"; exec "$@"; fi',
     'echo "unexpected args: $*" >&2; exit 9',
   ].join('\n');
@@ -528,13 +528,13 @@ describe('SandboxRuntimeIsolation.available', () => {
     const { bin, srt, settingsDir } = fakeHost(r, FAKE_SRT);
     const status = await new SandboxRuntimeIsolation({ srtPath: srt, pathEnv: bin, platform: 'linux', settingsDir }).available();
     expect(status.ok).toBe(true);
-    expect(status.detail).toMatch(/srt 0\.0\.78 \(configured: .*\); Linux bubblewrap with seccomp Unix-socket blocking; sandbox probe passed/);
+    expect(status.detail).toMatch(/srt 0\.0\.83 \(configured: .*\); Linux bubblewrap with seccomp Unix-socket blocking; sandbox probe passed/);
     expect(readdirSync(settingsDir)).toEqual([]);
   });
 
   it('fails when srt runs commands without confining them', async () => {
     const r = root();
-    const passthrough = ['if [ "$1" = "--version" ]; then echo 0.0.78; exit 0; fi', 'shift 3; exec "$@"'].join('\n');
+    const passthrough = ['if [ "$1" = "--version" ]; then echo 0.0.83; exit 0; fi', 'shift 3; exec "$@"'].join('\n');
     const { bin, srt, settingsDir } = fakeHost(r, passthrough);
     const status = await new SandboxRuntimeIsolation({ srtPath: srt, pathEnv: bin, platform: 'linux', settingsDir }).available();
     expect(status.ok).toBe(false);
@@ -544,20 +544,20 @@ describe('SandboxRuntimeIsolation.available', () => {
 
   it('fails when the sandbox cannot start, naming the reason', async () => {
     const r = root();
-    const body = 'if [ "$1" = "--version" ]; then echo 0.0.78; exit 0; fi\necho "sandbox_apply: Operation not permitted" >&2; exit 1';
+    const body = 'if [ "$1" = "--version" ]; then echo 0.0.83; exit 0; fi\necho "sandbox_apply: Operation not permitted" >&2; exit 1';
     const { bin, srt, settingsDir } = fakeHost(r, body);
     const status = await new SandboxRuntimeIsolation({ srtPath: srt, pathEnv: bin, platform: 'linux', settingsDir }).available();
-    expect(status).toEqual({ ok: false, detail: 'srt 0.0.78 could not start a sandboxed command (exit 1: sandbox_apply: Operation not permitted)' });
+    expect(status).toEqual({ ok: false, detail: 'srt 0.0.83 could not start a sandboxed command (exit 1: sandbox_apply: Operation not permitted)' });
   });
 
   it("names Ubuntu's AppArmor profile for bubblewrap when it leaves srt's seccomp helper no capabilities (#181)", async () => {
     const r = root();
-    // srt 0.0.78's message on GitHub's ubuntu-26.04 image (20261116.202), AppArmor as installed.
+    // srt 0.0.83's message on GitHub's ubuntu-26.04 image (20261116.202), AppArmor as installed.
     const message = 'apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied';
-    const { bin, srt, settingsDir } = fakeHost(r, `if [ "$1" = "--version" ]; then echo 0.0.78; exit 0; fi\necho "${message}" >&2; exit 1`);
+    const { bin, srt, settingsDir } = fakeHost(r, `if [ "$1" = "--version" ]; then echo 0.0.83; exit 0; fi\necho "${message}" >&2; exit 1`);
     const status = await new SandboxRuntimeIsolation({ srtPath: srt, pathEnv: bin, platform: 'linux', settingsDir }).available();
     expect(status.ok).toBe(false);
-    expect(status.detail).toBe(`srt 0.0.78 could not start a sandboxed command (exit 1: ${message}); AppArmor's bwrap-userns-restrict profile, the default on Ubuntu 26.04, leaves the processes bubblewrap starts no capabilities in their user namespace, and srt needs them to block Unix sockets`);
+    expect(status.detail).toBe(`srt 0.0.83 could not start a sandboxed command (exit 1: ${message}); AppArmor's bwrap-userns-restrict profile, the default on Ubuntu 26.04, leaves the processes bubblewrap starts no capabilities in their user namespace, and srt needs them to block Unix sockets`);
   });
 
   it('fails within the probe deadline when srt hangs', async () => {

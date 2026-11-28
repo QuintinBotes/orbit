@@ -92,7 +92,7 @@ settings, including sandbox approval for writers and experiment workers.
 
 - **What the install brings.** The plugin payload is the `plugin/` directory:
   the bundle, hooks, skills, agents and a `package.json` with one dependency,
-  the sandbox runtime `srt`, pinned to 0.0.78 with a lockfile. Claude Code
+  the sandbox runtime `srt`, pinned to 0.0.83 with a lockfile. Claude Code
   installs it at the locked version with install scripts disabled. A check
   (`npm run validate:plugin`) fails the build when the payload holds anything
   else, in particular a development dependency. The `node-forge` advisory
@@ -275,7 +275,7 @@ State these plainly to yourself before running unattended.
   against and records why in Orbit's settings directory, which the sandbox can
   neither read nor write (only that record makes a run an environment failure,
   since `srt` passes a command's own exit code through), browser checks
-  require `srt` 0.0.78, and every evidence report that
+  require `srt` 0.0.83, and every evidence report that
   used the rules says so (`isolationAdjustments: ["chromium-mach-rendezvous"]`
   and the `srt` version on the check run). Chromium on macOS ignores `TMPDIR`
   and keeps its temp files (a download is written there first) in the

@@ -58,7 +58,7 @@ function srt(opts: { available?: () => Promise<{ ok: boolean; detail: string }>;
   const defaultWrap: Wrap = (argv, _profile, o) => ({ argv: [SRT, '--settings', SETTINGS, '--', ...argv], env: { ...o.env, WRAPPED: '1' }, cleanup() {}, limitations: ['srt limitation'] });
   return {
     kind: 'sandbox-runtime' as const,
-    available: vi.fn(opts.available ?? (async () => ({ ok: true, detail: 'srt 0.0.78' }))),
+    available: vi.fn(opts.available ?? (async () => ({ ok: true, detail: 'srt 0.0.83' }))),
     wrap: vi.fn(opts.wrap ?? defaultWrap),
   };
 }

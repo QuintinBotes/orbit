@@ -10,7 +10,7 @@
 | `codex` CLI | independent review | Optional only if you set `review.independent_provider_required: false`. Also set `providers.codex.data_policy_eligible: true` when sending sanitized code to it is permitted. |
 | `srt` (sandbox-runtime) | default isolation | The one runtime dependency of Orbit; the default isolation does not work without it. A plugin install brings it (see below), and `npm ci` in a clone installs it into the clone's `node_modules`. To put it on your PATH instead: `npm install --global @anthropic-ai/sandbox-runtime`. Orbit looks on PATH first, then in the plugin's own `node_modules/.bin`, then (in a clone) the checkout's; never in a directory further up. On Linux it needs bubblewrap; on macOS it uses Seatbelt. |
 | Docker | `isolation.provider: container` | Adds hard CPU, memory and pids limits. The image must already exist locally; Orbit runs containers with `--pull never`. |
-| Playwright and its browsers | UI verification | `npm install -D @playwright/test` in the target repository, then `npx playwright install chromium`. For accessibility scans also `@axe-core/playwright`. Under `srt` on macOS only Playwright's bundled Chromium is supported (not Google Chrome, Firefox or WebKit), and browser checks need `srt` 0.0.78; see [Browsers under srt on macOS](#browsers-under-srt-on-macos). |
+| Playwright and its browsers | UI verification | `npm install -D @playwright/test` in the target repository, then `npx playwright install chromium`. For accessibility scans also `@axe-core/playwright`. Under `srt` on macOS only Playwright's bundled Chromium is supported (not Google Chrome, Firefox or WebKit), and browser checks need `srt` 0.0.83; see [Browsers under srt on macOS](#browsers-under-srt-on-macos). |
 | `gh` CLI and a `GH_TOKEN` | delivery in `autonomous-delivery` and `release` modes | Use a fine-grained token scoped to the one repository. |
 | `gitleaks` | stronger secret scan | Optional. Without it Orbit uses built-in patterns and the evidence says so. |
 
@@ -27,7 +27,7 @@ source: this repository, path `plugin`.
 When a plugin has a `package.json` and a lockfile, Claude Code installs its
 registry dependencies at the locked versions (with scripts disabled, within a
 time limit). Orbit's plugin lists one, `@anthropic-ai/sandbox-runtime` (`srt`)
-pinned to 0.0.78, so a marketplace install brings `srt` and nothing else; it
+pinned to 0.0.83, so a marketplace install brings `srt` and nothing else; it
 needs `npm` and network access at install time. Check the result with
 `/orbit:doctor`: its `isolation` line names the `srt` it found.
 
@@ -288,7 +288,7 @@ bundled Chromium only: install it with `npx playwright install chromium`, and
 do not set `channel: 'chrome'` or `chromiumSandbox: true` in the Playwright
 config. Firefox and WebKit are not supported under `srt` on macOS.
 
-Browser checks require `@anthropic-ai/sandbox-runtime` 0.0.78, the version the
+Browser checks require `@anthropic-ai/sandbox-runtime` 0.0.83, the version the
 preload was verified against; with another version they fail with
 `ISOLATION_UNAVAILABLE`, and the preload refuses (exit 97) any sandbox command
 shape it does not recognise. `orbit doctor` reports this as

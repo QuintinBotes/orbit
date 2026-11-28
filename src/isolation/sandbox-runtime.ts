@@ -31,7 +31,7 @@ import {
  * its built-in defaults. Naming the file is what makes it fail closed.
  */
 
-/** The subset of srt's settings schema (0.0.78, `dist/sandbox/sandbox-config.js`) Orbit writes. */
+/** The subset of srt's settings schema (0.0.83, `dist/sandbox/sandbox-config.js`) Orbit writes. */
 export interface SrtSettings {
   network: {
     allowedDomains: string[];
@@ -195,7 +195,7 @@ export const SRT_LIMITATIONS: readonly string[] = [
 ];
 
 /** The srt package the preload was written and verified against: browser checks on macOS require exactly it, and .NET processes get the NIS domain name rule only with it. */
-export const SRT_VERIFIED_VERSION = '0.0.78';
+export const SRT_VERIFIED_VERSION = '0.0.83';
 const SRT_PACKAGE = '@anthropic-ai/sandbox-runtime';
 
 /**
@@ -238,7 +238,7 @@ export const NIS_DOMAINNAME_SKIPPED =
  * What a .NET process on macOS gets in its environment unless its command sets the variable: its sockets in IPv4 only.
  * .NET opens dual-stack IPv6 sockets by default (SocketsHttpHandler included), so a connect to 127.0.0.1 reaches the
  * kernel as ::ffff:127.0.0.1, and srt's one loopback rule, Seatbelt's (remote ip "localhost:N"), does not match that
- * form on every macOS release (srt 0.0.78 says so for Java; GitHub's macOS runner denied it, macOS 27 allows it). There
+ * form on every macOS release (srt 0.0.83 says so for Java; GitHub's macOS runner denied it, macOS 27 allows it). There
  * every .NET HTTP request in the sandbox was denied ("Permission denied (localhost:N)"): NuGet's restore through srt's
  * proxy, and a test's request to its own server on loopback. srt forces Java onto IPv4 for the same reason
  * (-Djava.net.preferIPv4Stack=true). Nothing is lost: the sandbox reaches loopback and srt's proxy only, and a socket
@@ -287,7 +287,7 @@ const LINUX_LIMITATION = 'On Linux the mandatory write denies inside writable pa
 /** Measured on GitHub's ubuntu-26.04 image 20261116.202 with srt 0.0.78 and Claude Code 2.1.329's sandbox (#181). */
 const BWRAP_APPARMOR = "AppArmor's bwrap-userns-restrict profile, the default on Ubuntu 26.04, leaves the processes bubblewrap starts no capabilities in their user namespace, and srt needs them to block Unix sockets";
 
-/** srt's seccomp helper is prebuilt for these architectures only (srt 0.0.78 `getVendorArchitecture`). */
+/** srt's seccomp helper is prebuilt for these architectures only (srt 0.0.83 `getVendorArchitecture`). */
 const SECCOMP_ARCHES: Record<string, string> = { x64: 'x64', arm64: 'arm64' };
 
 export class SandboxRuntimeIsolation implements IsolationProvider {
@@ -549,7 +549,7 @@ export function developmentCheckoutOf(installDir: string): string | null {
 }
 
 /**
- * Where srt 0.0.78 looks for its seccomp helper relative to its own code
+ * Where srt 0.0.83 looks for its seccomp helper relative to its own code
  * (`getLocalSeccompPaths`, resolved from dist/sandbox/): bundled beside the
  * module, at the package root, or under dist/. Orbit checks the same places
  * from the real path of the srt CLI (dist/cli.js).
@@ -570,7 +570,7 @@ export function seccompHelperFor(srtPath: string, arch: string): string | null {
 /**
  * Two temp directories meet here. srt replaces the child's TMPDIR with
  * /tmp/claude, shared by every sandbox on the machine, unless
- * CLAUDE_CODE_TMPDIR is set in srt's own environment (srt 0.0.78
+ * CLAUDE_CODE_TMPDIR is set in srt's own environment (srt 0.0.83
  * `generateProxyEnvVars`); Claude Code reads the same variable for its own
  * temp files. srt itself, outside the sandbox, puts its proxy sockets in
  * os.tmpdir(), that is its own TMPDIR. So a private TMPDIR the sandbox can
@@ -623,7 +623,7 @@ interface SandboxReach {
 }
 
 function sandboxReach(settings: SrtSettings, envHome: string | undefined): SandboxReach {
-  // srt 0.0.78 `getDefaultWritePaths`: always /tmp/claude, and two
+  // srt 0.0.83 `getDefaultWritePaths`: always /tmp/claude, and two
   // convenience directories under os.homedir() of srt itself, which is HOME
   // when set and the account's home directory otherwise.
   const home = envHome || userInfo().homedir;
@@ -697,7 +697,7 @@ function isLoaderEnv(name: string): boolean {
 }
 
 /**
- * srt runs outside the sandbox as `#!/usr/bin/env node`, then (0.0.78)
+ * srt runs outside the sandbox as `#!/usr/bin/env node`, then (0.0.83)
  * spawnSync('which'), `/bin/sh -c 'env ... sandbox-exec ...'` on macOS and
  * bwrap and socat by name on Linux, all resolved through the PATH of the
  * environment it was given, which is also the command's environment. A

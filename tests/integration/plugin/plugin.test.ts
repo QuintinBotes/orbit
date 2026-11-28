@@ -305,7 +305,7 @@ describe('plugin payload (ADR 0006, P9)', () => {
     expect(strayProblems).toMatch(/src\/x\.ts/);
 
     const pin = copy();
-    edit(pin, 'package.json', (j) => { j.dependencies['@anthropic-ai/sandbox-runtime'] = '^0.0.78'; });
+    edit(pin, 'package.json', (j) => { j.dependencies['@anthropic-ai/sandbox-runtime'] = '^0.0.83'; });
     expect(payloadProblems(pin).join('\n')).toMatch(/sandbox-runtime/);
 
     const extraDep = copy();

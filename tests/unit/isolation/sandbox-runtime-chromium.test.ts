@@ -43,7 +43,7 @@ function host(opts: { version?: string | null; name?: string } = {}) {
   const r = t.root;
   const pkg = join(r, 'lib', 'node_modules', '@anthropic-ai', 'sandbox-runtime');
   const cli = writeExecutable(join(pkg, 'dist', 'cli.js'), 'exit 0');
-  if (opts.version !== null) writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: opts.name ?? '@anthropic-ai/sandbox-runtime', version: opts.version ?? '0.0.78' }));
+  if (opts.version !== null) writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: opts.name ?? '@anthropic-ai/sandbox-runtime', version: opts.version ?? '0.0.83' }));
   mkdirSync(join(r, 'bin'));
   const srt = join(r, 'bin', 'srt');
   symlinkSync(cli, srt);
@@ -107,7 +107,7 @@ describe('wrap with chromiumMachRendezvous on macOS', () => {
     expect(JSON.parse(readFileSync(w.argv[5]!, 'utf8')).filesystem.allowWrite).toEqual([h.wt]);
     expect(w.adjustments).toEqual([CHROMIUM_MACH_RENDEZVOUS]);
     expect(w.runtimeVersion).toBe(SRT_VERIFIED_VERSION);
-    expect(SRT_VERIFIED_VERSION).toBe('0.0.78');
+    expect(SRT_VERIFIED_VERSION).toBe('0.0.83');
     expect(w.limitations).toContain(CHROMIUM_MACH_RENDEZVOUS_LIMITATION);
     expect(w.limitations.filter((l) => l === CHROMIUM_MACH_RENDEZVOUS_LIMITATION)).toHaveLength(1);
     expect(CHROMIUM_MACH_RENDEZVOUS_LIMITATION).toMatch(/--no-sandbox/);
@@ -180,10 +180,10 @@ describe('wrap with chromiumMachRendezvous on macOS', () => {
   });
 
   it('requires the srt version the preload was verified against, for browser checks only', () => {
-    const newer = host({ version: '0.0.79' });
-    expect(codeOf(() => iso(newer).wrap(['true'], profile({ chromiumMachRendezvous: true }), { cwd: newer.wt, env: {} }))).toMatch(/^ISOLATION_UNAVAILABLE: .*0\.0\.79.*verified.*0\.0\.78/);
+    const newer = host({ version: '0.0.84' });
+    expect(codeOf(() => iso(newer).wrap(['true'], profile({ chromiumMachRendezvous: true }), { cwd: newer.wt, env: {} }))).toMatch(/^ISOLATION_UNAVAILABLE: .*0\.0\.84.*verified.*0\.0\.83/);
     const w = iso(newer).wrap(['true'], profile(), { cwd: newer.wt, env: {} });
-    expect(w.runtimeVersion).toBe('0.0.79');
+    expect(w.runtimeVersion).toBe('0.0.84');
     w.cleanup();
     const unknown = host({ version: null });
     expect(codeOf(() => iso(unknown).wrap(['true'], profile({ chromiumMachRendezvous: true }), { cwd: unknown.wt, env: {} }))).toMatch(/^ISOLATION_UNAVAILABLE: .*unknown version/);
@@ -196,10 +196,10 @@ describe('wrap with chromiumMachRendezvous on macOS', () => {
 
   it('describes what a browser check would get', () => {
     const h = host();
-    expect(iso(h).browserIsolation()).toEqual({ rules: true, srtVersion: '0.0.78', verified: true, detail: expect.stringMatching(/srt 0\.0\.78 .*verified/) });
-    expect(iso(h, { platform: 'linux' }).browserIsolation()).toMatchObject({ rules: false, srtVersion: '0.0.78', verified: true });
-    const newer = host({ version: '0.0.80' });
-    expect(iso(newer).browserIsolation()).toMatchObject({ rules: true, srtVersion: '0.0.80', verified: false, detail: expect.stringMatching(/0\.0\.80.*0\.0\.78/) });
+    expect(iso(h).browserIsolation()).toEqual({ rules: true, srtVersion: '0.0.83', verified: true, detail: expect.stringMatching(/srt 0\.0\.83 .*verified/) });
+    expect(iso(h, { platform: 'linux' }).browserIsolation()).toMatchObject({ rules: false, srtVersion: '0.0.83', verified: true });
+    const newer = host({ version: '0.0.84' });
+    expect(iso(newer).browserIsolation()).toMatchObject({ rules: true, srtVersion: '0.0.84', verified: false, detail: expect.stringMatching(/0\.0\.84.*0\.0\.83/) });
     const none = new SandboxRuntimeIsolation({ srtPath: join(h.r, 'gone'), platform: 'darwin' });
     expect(none.browserIsolation()).toMatchObject({ rules: true, srtVersion: null, verified: false });
   });
@@ -208,7 +208,7 @@ describe('wrap with chromiumMachRendezvous on macOS', () => {
 describe('srtPackageOf and the shipped preload', () => {
   it('reads the package an srt binary belongs to through links, and null for anything else', () => {
     const h = host();
-    expect(srtPackageOf(h.srt)).toEqual({ cli: h.cli, name: '@anthropic-ai/sandbox-runtime', version: '0.0.78' });
+    expect(srtPackageOf(h.srt)).toEqual({ cli: h.cli, name: '@anthropic-ai/sandbox-runtime', version: '0.0.83' });
     expect(srtPackageOf(join(h.r, 'nowhere'))).toBeNull();
     const loose = writeExecutable(join(h.r, 'loose', 'srt'), 'exit 0');
     expect(srtPackageOf(loose)).toEqual({ cli: loose, name: null, version: null });

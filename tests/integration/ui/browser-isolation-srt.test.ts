@@ -182,9 +182,9 @@ describe.skipIf(!ready)(ready ? 'browser journeys of the demo app under the real
       expect(result.stats).toMatchObject({ passed: 8, failed: 0, flaky: 0, skipped: 0 });
       expect(result.journeys.filter((j) => j.project === 'desktop' && j.status === 'PASSED')).toHaveLength(4);
       expect(result.journeys.filter((j) => j.project === 'mobile' && j.status === 'PASSED')).toHaveLength(4);
-      expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: [CHROMIUM_MACH_RENDEZVOUS], srtVersion: '0.0.78' });
+      expect(result.checks[0]).toMatchObject({ isolation: 'sandbox-runtime', isolationAdjustments: [CHROMIUM_MACH_RENDEZVOUS], srtVersion: '0.0.83' });
       expect(result.checks[0]!.isolationLimitations).toContain(CHROMIUM_MACH_RENDEZVOUS_LIMITATION);
-      expect(result.unverified).toContain(`check ui ran its browser under sandbox-runtime 0.0.78 with the isolation adjustment ${CHROMIUM_MACH_RENDEZVOUS}: ${CHROMIUM_MACH_RENDEZVOUS_LIMITATION}`);
+      expect(result.unverified).toContain(`check ui ran its browser under sandbox-runtime 0.0.83 with the isolation adjustment ${CHROMIUM_MACH_RENDEZVOUS}: ${CHROMIUM_MACH_RENDEZVOUS_LIMITATION}`);
     }
   }, 600_000);
 
@@ -256,7 +256,7 @@ describe.skipIf(!ready)(ready ? 'browser journeys of the demo app under the real
   }, 300_000);
 
   it('(d) an srt whose profile no longer has the shape the preload was verified against is refused (exit 97) and reported as an environment error', async () => {
-    // A copy of the installed srt 0.0.78 with (allow process-exec) written twice, its dependencies linked from Orbit's.
+    // A copy of the installed srt 0.0.83 with (allow process-exec) written twice, its dependencies linked from Orbit's.
     const pkgSrc = join(ROOT, 'node_modules/@anthropic-ai/sandbox-runtime');
     const lib = join(tools, 'lib', 'node_modules');
     const pkg = join(lib, '@anthropic-ai', 'sandbox-runtime');
@@ -301,12 +301,12 @@ describe.skipIf(!ready)(ready ? 'browser journeys of the demo app under the real
   it('(e) orbit doctor launches Playwright\'s real headless Chromium through the preload and passes, and fails without the rules', async () => {
     const c = await browserIsolationCheck({ wanted: true, provider: srt, available: true, repo, env: hostEnv(), homeDir: home });
     expect(c.status, `${c.summary}\n${c.details.join('\n')}`).toBe('pass');
-    expect(c.summary).toBe('Chromium starts under srt 0.0.78 with the two Mach rendezvous rules');
+    expect(c.summary).toBe('Chromium starts under srt 0.0.83 with the two Mach rendezvous rules');
     // The same launch without the rules: Chromium aborts, so the pass above is the rules' doing.
     const stripped = Object.assign(withoutRules(srt), { browserIsolation: () => srt.browserIsolation() });
     const without = await browserIsolationCheck({ wanted: true, provider: stripped, available: true, repo, env: hostEnv(), homeDir: home });
     expect(without.status, without.summary).toBe('fail');
-    expect(without.summary).toMatch(/did not start under srt 0\.0\.78 .*(bootstrap_check_in|mach_port_rendezvous|SIGTRAP)/);
+    expect(without.summary).toMatch(/did not start under srt 0\.0\.83 .*(bootstrap_check_in|mach_port_rendezvous|SIGTRAP)/);
   }, 180_000);
 
   it('(f) orbit doctor runs no code of the repository: a hostile @playwright/test neither runs, reads the canary, nor passes doctor', async () => {
