@@ -1,7 +1,7 @@
 // Timeouts are diagnosed as performance or environment problems, never fixed by waiting longer (spec section 14;
 // docs/gaps.md G36), and a diagnosis that pins the fault to a changed file localizes it (spec section 7; G44).
 import { describe, expect, it } from 'vitest';
-import { localizedFault, raisesTimeout, timeoutContext, timeoutPromptLines, withTimeoutHypothesis, type TimeoutContext } from '../../../src/controller/steps/diagnosing.ts';
+import { repairJudgement, localizedFault, raisesTimeout, timeoutContext, timeoutPromptLines, withTimeoutHypothesis, type TimeoutContext } from '../../../src/controller/steps/diagnosing.ts';
 import type { DiagnosisOutput } from '../../../src/contract/model-outputs.ts';
 import type { RepairBrief } from '../../../src/evidence/types.ts';
 import type { RunContext } from '../../../src/controller/context.ts';
@@ -90,6 +90,14 @@ describe('fault localization', () => {
       confidence: 'high',
       ...over,
     }) as DiagnosisOutput;
+
+  it('puts the failed check and its reason in the brief, and falls back to contract scope without a location', () => {
+    const report = { verdict: 'FAIL' as const, checks: [{ id: 'unit', status: 'FAILED' as const, exit_code: 1, flaky: false, log: 'unit.log' }], acceptance_evidence: [] };
+    const failure = { sourceId: 'check-1', excerpt: 'expected 404\nstack trace' };
+    const expected = { verdict: [{ id: 'unit', status: 'FAILED' }], reason: 'expected 404' };
+    expect(repairJudgement(report, failure, 'fp', [], ['src/**'])).toEqual({ ...expected, scope: ['src/**'] });
+    expect(repairJudgement(report, failure, 'fp', ['src/api.ts'], ['src/**'])).toEqual({ ...expected, scope: ['src/api.ts'] });
+  });
 
   it('is the changed file the scoped fix names, with the chosen hypothesis', () => {
     expect(localizedFault(out(), BRIEF, ['apps/calc.mjs', 'tests/sum.test.mjs'])).toBe('apps/calc.mjs: the loop never terminates for empty input');

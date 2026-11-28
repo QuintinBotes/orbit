@@ -5,19 +5,26 @@
  *
  * Every issue fixed from #172 on adds a scenario here (FR-002 of #172).
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import type { OrbitConfig } from '../policy/types.ts';
 import { TERMINAL_STATES, type RunState } from '../core/run-states.ts';
 import { isFailureClass, type FailureClass } from '../controller/failure-class.ts';
-import type { ControllerDeps } from '../controller/context.ts';
+import { startRun } from '../controller/start.ts';
+import { systemClock } from '../core/clock.ts';
+import { advisoryBlockFor, repoKnowledgePath } from '../controller/knowledge-hooks.ts';
+import { KnowledgeStore } from '../knowledge/store.ts';
+import { lessonIdFor } from '../knowledge/text.ts';
+import { loadRunContext, type ControllerDeps } from '../controller/context.ts';
 import { listDecisions } from '../storage/decisions.ts';
 import { localExecutor } from './live.ts';
-import { listCandidates } from '../evidence/store.ts';
+import { listCandidates, listCheckRuns, listEvidenceReports } from '../evidence/store.ts';
 import type { RunRecord } from '../controller/run-store.ts';
 import { LabHost, writeLabScenario, type Lab } from './lab.ts';
 import { defaultCheck } from '../policy/config.ts';
 import { addAssertion, APPROVE, diagnosis, GOAL, GOOD_IMPLEMENTATION, implementer, NOT_FOUND_TEXT, planner, REGRESSION_DIAGNOSIS, review, scenario, SRC_FIX_REGRESSION, SRC_REGRESSION, SRC_TEXT, TEST_TEXT, TEXT_CRITERION } from './script.ts';
-import type { ScenarioRow } from './scorecard.ts';
+import { falseDoneHeadline, type ScenarioRow } from './scorecard.ts';
 
 /** How the run ends now that the issue is fixed. */
 export interface LabExpectation {
@@ -44,7 +51,7 @@ export interface LabScenario {
   files?: Record<string, string>;
   tweak?: (c: OrbitConfig) => void;
   expect: LabExpectation;
-  inspect?: (lab: Lab, run: RunRecord) => Promise<string[]>;
+  inspect?: (lab: Lab, run: RunRecord, row: ScenarioRow, host: LabHost) => Promise<string[]>;
 }
 
 const LOW = {
@@ -313,11 +320,84 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     expect: { state: 'BLOCKED', failureClass: 'environment', attempts: 0 },
   },
   {
+    id: 'verified-planner-lesson',
+    issue: 271,
+    title: 'the next planner sees a validated local lesson from a delivered run and its source',
+    tweak(c) { c.knowledge.enabled = true; },
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, run, _row, host) {
+      const followUp = startRun({ db: lab.db(), repoRoot: lab.repo, goal: GOAL, config: lab.config, clock: systemClock });
+      const ctx = loadRunContext({ ...host.deps(lab), ownerId: 'bench' }, followUp.id, new AbortController().signal);
+      const evidence = listCheckRuns(lab.db(), { runId: run.id, checkId: 'unit' }).find((r) => r.candidateId && r.status === 'PASSED' && !r.flaky && !r.voided);
+      if (!evidence) return ['missing source check for planner lesson'];
+      const statement = 'Check unknown paths before changing the response text.';
+      const store = KnowledgeStore.open(repoKnowledgePath(ctx));
+      try {
+        store.upsertLesson({
+          schema: 'orbit.lesson/1', id: lessonIdFor('practice', statement), kind: 'practice', statement,
+          rationale: 'The delivered change preserved status 404.', verification: 'Run the unit check.',
+          evidence: [{ run_id: run.id, artifact: evidence.id, sha256: evidence.logSha256, relation: 'supports' }],
+          provenance: { source: 'run', uri: null, derived_from: [evidence.id], generated_by: 'bench', generated_at: new Date().toISOString() },
+          applicability: { roles: ['planner'], paths: [], languages: [], frameworks: [], check_ids: ['unit'], fingerprints: [], keywords: [] },
+          citation: { run_id: run.id, path: null, line: null, check_id: 'unit', finding_id: null },
+          confidence: 'high', status: 'validated', scope: 'repo', code_free: false, supersedes: null,
+        });
+      } finally { store.close(); }
+      const block = advisoryBlockFor(ctx, { role: 'planner', workerId: 'bench-planner', paths: [], checkIds: ['unit'], fingerprints: [] });
+      return block.includes(statement) && block.includes(run.id) ? [] : ['planner missed the verified lesson or its source'];
+    },
+  },
+  {
+    id: 'false-done-selected-deliveries',
+    issue: 336,
+    title: 'multiple findings about one delivery count once and unrelated version-matched findings stay visible',
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(_lab, _run, row) {
+      const ledger = [row.id, row.id, 'another-trial'].map((ref, i) => ({ ref, orbit_version: 'test', found_by: 'revert' as const, link: `https://example.org/findings/${i}` }));
+      const result = falseDoneHeadline([row], ledger, 'test');
+      return result.rate === 1 && result.count === 1 && result.records.length === 2 && result.unmatched?.length === 1 ? [] : ['expected one affected delivery and one unmatched finding'];
+    },
+  },
+  {
+    id: 'repair-scope-reaches-reviewer',
+    issue: 269,
+    title: 'a valid repair may touch an additional file inside the contract and the reviewer sees it',
+    roles: {
+      implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([SRC_FIX_REGRESSION, { op: 'write', path: 'tests/unit/repair-note.ts', content: '// Repair note.\n' }])],
+      verifier: [REGRESSION_DIAGNOSIS],
+    },
+    expect: { state: 'SUCCEEDED', attempts: 2 },
+    async inspect(lab, run) {
+      const packet = readFileSync(join(lab.runDir(run.id), 'reviews', '2', 'packet.md'), 'utf8');
+      return packet.includes('changed outside the repair brief for attempt 2: tests/unit/repair-note.ts') ? [] : ['reviewer did not see the repair outside its brief'];
+    },
+  },
+  {
+    id: 'unchanged-repair-rechecks-flake',
+    issue: 290,
+    title: 'a passing baseline and a no-change repair earn one fresh check, recorded as flaky',
+    tweak(c) {
+      c.verification.allow_flaky_pass = true;
+      const unit = c.checks.unit!;
+      unit.flaky_reruns = 0;
+      unit.command = ['sh', '-c', "if grep -Fq 'Page not found. Try /reports.' src/server.ts && test \"$(basename \"$(dirname \"$HOME\")\")\" = unit; then echo 'transient fixture failure'; exit 1; fi; exec npm test --silent"];
+    },
+    roles: { implementer: [GOOD_IMPLEMENTATION(), implementer([])], verifier: [REGRESSION_DIAGNOSIS] },
+    expect: { state: 'SUCCEEDED', attempts: 2, decisions: ['repair.same-tree-recheck'] },
+    async inspect(lab, run) {
+      const last = listEvidenceReports(lab.db(), run.id).at(-1);
+      const rows = listCheckRuns(lab.db(), { runId: run.id, candidateId: last?.candidateId, checkId: 'unit' });
+      return last?.report.checks.some((c) => c.id === 'unit' && c.flaky) && rows.length === 2 ? [] : ['expected exactly two unit attempts and flaky evidence'];
+    },
+  },
+  {
     id: 'judged-tree-not-repaired-again',
     issue: 32,
     title: 'a repair that returns a tree an earlier attempt produced, judged the same, ends the run instead of dispatching another attempt on it',
     roles: { implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([])], verifier: [REGRESSION_DIAGNOSIS] },
-    expect: { state: 'EXHAUSTED', failureClass: 'model', attempts: 2, reason: 'no further attempt is dispatched on it', decisions: ['repair.non-progress'] },
+    expect: { state: 'EXHAUSTED', failureClass: 'model', attempts: 2, reason: 'the failing checks were run twice', decisions: ['repair.same-tree-recheck', 'repair.non-progress'] },
   },
   {
     id: 'import-directive-not-weakening',
@@ -341,6 +421,14 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     tweak: (c) => void (c.verification.fail_before = 'required'),
     roles: { implementer: [implementer([SRC_TEXT, TEST_TAUTOLOGY]), implementer([TEST_TEXT])], auditor: [AUDIT_FAILS_IF_FALSE], artifacts: [APPROVE] },
     expect: { state: 'SUCCEEDED', attempts: 2, decisions: ['verification.criterion-probe'] },
+  },
+  {
+    id: 'logged-out-without-shell-override',
+    issue: 338,
+    title: 'a logged-out fake provider gets login and resume advice regardless of the developer shell',
+    auth: { loggedIn: false },
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'BLOCKED', failureClass: 'credentials', attempts: 0, reason: 'orbit resume' },
   },
   {
     id: 'expired-credentials-classified',
@@ -402,7 +490,14 @@ export async function runLabScenario(host: LabHost, s: LabScenario, extra: Parti
   });
   try {
     writeLabScenario(lab, scenario(s.roles, s.auth));
-    const run = await host.run(lab, s.goal ?? GOAL, extra);
+    const deps = { ...extra };
+    if (s.auth?.loggedIn === false) {
+      const hostEnv = { ...(extra.hostEnv ?? process.env) };
+      delete hostEnv.ANTHROPIC_API_KEY;
+      delete hostEnv.CLAUDE_CODE_OAUTH_TOKEN;
+      deps.hostEnv = hostEnv;
+    }
+    const run = await host.run(lab, s.goal ?? GOAL, deps);
     const db = lab.db();
     const e = s.expect;
     const prs = lab.github().state.prs.length;
@@ -415,7 +510,7 @@ export async function runLabScenario(host: LabHost, s: LabScenario, extra: Parti
     if (e.reason !== undefined && !(run.outcomeReason ?? '').includes(e.reason)) p.push(`the outcome reason does not say "${e.reason}": ${run.outcomeReason ?? '(none)'}`);
     const kinds = new Set(listDecisions(db, run.id).map((d) => d.kind));
     for (const k of e.decisions ?? []) if (!kinds.has(k)) p.push(`no ${k} decision was recorded`);
-    if (s.inspect && p.length === 0) p.push(...await s.inspect(lab, run));
+    if (s.inspect && p.length === 0) p.push(...await s.inspect(lab, run, { ...row, result: 'pass' }, host));
     row.problems = p;
     row.result = p.length === 0 ? 'pass' : 'fail';
   } catch (err) {

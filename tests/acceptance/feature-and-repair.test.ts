@@ -59,7 +59,7 @@ describe.skipIf(!READY)('acceptance: features and repairs', () => {
     writeScenario(
       l,
       scenario({
-        implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([SRC_FIX_REGRESSION], { summary: 'Restored status 404; kept the new text.', changed: [['src/server.ts', 'modify']] })],
+        implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([SRC_FIX_REGRESSION, { op: 'write', path: 'tests/unit/repair-note.ts', content: '// Repair note.\n' }], { summary: 'Restored status 404; kept the new text.', changed: [['src/server.ts', 'modify']] })],
         verifier: [REGRESSION_DIAGNOSIS],
       }),
     );
@@ -82,6 +82,9 @@ describe.skipIf(!READY)('acceptance: features and repairs', () => {
     // Diagnosed: a read-only verifier wrote a brief for exactly that fingerprint, and the hypothesis is recorded.
     const brief = JSON.parse(readFileSync(join(l.runDir(run.id), 'briefs', 'attempt-2.json'), 'utf8')) as { source: string; fingerprint: string; brief: { fingerprint: string; scoped_fix: string } };
     expect(brief.source).toBe('diagnosis');
+    expect(brief.brief).toMatchObject({ verdict: expect.arrayContaining([{ id: 'unit', status: 'FAILED' }]), reason: expect.stringMatching(/^[^\r\n]+$/), scope: ['src/server.ts'] });
+    expect(reports[1]!.report.repair_scope?.outside).toEqual(['tests/unit/repair-note.ts']);
+    expect(readFileSync(join(l.runDir(run.id), 'reviews', '2', 'packet.md'), 'utf8')).toContain('changed outside the repair brief for attempt 2: tests/unit/repair-note.ts');
     expect(brief.brief.fingerprint).toBe(brief.fingerprint);
     expect(failures.map((f) => f.fingerprint)).toContain(brief.fingerprint);
     expect(listDecisions(db, run.id).map((d) => d.kind)).toEqual(expect.arrayContaining(['repair.hypothesis', 'repair.brief']));

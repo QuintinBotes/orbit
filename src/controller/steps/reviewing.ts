@@ -1664,7 +1664,11 @@ async function routeToRepair(
     const b = reviewBrief(ctx, d, claims.get(d.findingId)?.proposedValidation ?? null, texts.get(d.findingId), contract);
     return hold.length > 0 ? { ...b, preserved_constraints: [...b.preserved_constraints, ...hold] } : b;
   });
-  const stored: StoredBrief = { attempt: next, source: 'review', fingerprint: briefs[0]!.fingerprint, brief: briefs.length === 1 ? briefs[0]! : { briefs }, refs: toRepair.flatMap((d) => d.memberIds) };
+  const stored: StoredBrief = { attempt: next, source: 'review', fingerprint: briefs[0]!.fingerprint, brief: {
+    ...(briefs.length === 1 ? briefs[0]! : { briefs }),
+    verdict: toRepair.map((finding) => ({ id: finding.externalId ?? finding.findingId, status: 'REPAIR_REQUIRED' })),
+    reason: toRepair[0]!.claim.split(/\r?\n/)[0]!, scope: contract.allowed_paths,
+  }, refs: toRepair.flatMap((d) => d.memberIds) };
   if (!existsSync(briefPath(ctx, next))) atomicWriteJson(briefPath(ctx, next), stored);
   const record: ReviewRepairRecord = { attempt: next, tree_hash: cand.treeHash, candidate_id: cand.id, commit: cand.commitSha, findings: toRepair.map((d) => ({ finding_id: d.findingId, member_ids: d.memberIds, fingerprint: d.fingerprint, external_id: d.externalId })) };
   ctx.db.tx(() => {

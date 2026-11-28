@@ -18,11 +18,12 @@
  * amendment, steps/baseline-amendment.ts), so the candidate gate has its base.
  */
 import { existsSync, readdirSync } from 'node:fs';
-import { atomicWriteJson } from '../../core/fsx.ts';
+import { atomicWriteJson, readJsonIfExists } from '../../core/fsx.ts';
 import { join } from 'node:path';
 import { sha256 } from '../../core/hash.ts';
 import { OrbitError } from '../../core/errors.ts';
 import { applyBaselineExceptionAnswers } from '../../inquisition/baseline-exception.ts';
+import { compileGlobs } from '../../policy/globs.ts';
 import { inspectScope } from '../../policy/scope.ts';
 import { gitTreeReader, loadTestLayout } from '../../policy/test-files.ts';
 import { activeChecksIn, activeChecksReason } from '../../evidence/active-checks.ts';
@@ -30,24 +31,26 @@ import { cleanupCandidateCheckout, materializeCandidate } from '../../evidence/c
 import { git } from '../../evidence/git.ts';
 import { evaluateEvidence, saveEvidenceReport } from '../../evidence/report.ts';
 import { isFresh } from '../../evidence/freshness.ts';
-import { currentEvidenceReport, listCandidates, recordFailure, setCandidateScope, setCandidateStatus, type CandidateRecord, type EvidenceReportRecord } from '../../evidence/store.ts';
+import { currentEvidenceReport, getCandidate, listCheckRuns, listCandidates, recordFailure, setCandidateScope, setCandidateStatus, type CandidateRecord, type EvidenceReportRecord } from '../../evidence/store.ts';
 import type { ScopeReport } from '../../evidence/types.ts';
 import { detectTriggers, loadInquisitionSnapshot, PROOF_BLOCKING_TRIGGERS, thresholdsFromPolicy } from '../../inquisition/triggers.ts';
 import type { Trigger } from '../../inquisition/types.ts';
 import { validateModelOutput, type ImplementerOutput } from '../../contract/model-outputs.ts';
 import { checksNotExecutedFor, environmentBlockReason, environmentFailuresFor, mandatoryCommandChecks, type BlockedCheck } from '../environment-block.ts';
 import { turnCapSessions, type FailureClass } from '../failure-class.ts';
+import { getDecision } from '../../storage/decisions.ts';
+import { stalledRepair } from './diagnosing.ts';
 import { listWorkers } from '../../storage/workers.ts';
 import { runWorktreeRoot, type RunContext } from '../context.ts';
 import { implementationScopeGate, behaviourGate, type ScopeGateDetails } from '../gates.ts';
 import { authorizedOnce, deniedDependencyOperations, grantFor, requestAuthorization, scopeWithGrants } from '../authorization.ts';
-import { collectVerificationEvidence } from '../verification.ts';
+import { baseComparison, collectVerificationEvidence } from '../verification.ts';
 import { settleRouteOutcome } from '../route-outcome.ts';
 import { failBeforeStale, routeFailBefore } from '../fail-before.ts';
 import { storedPlan } from './contracting.ts';
 import { amendBaseline } from './baseline-amendment.ts';
 import { assertContract, decide, finishRun, move, note, partnerImplemented, progress, safePoint, type StepResult } from './common.ts';
-import { briefPath, currentAttempt, type StoredBrief } from './implementing.ts';
+import { attemptCandidateId, briefPath, currentAttempt, type StoredBrief } from './implementing.ts';
 import { recordGate } from './preflight.ts';
 
 export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
@@ -68,9 +71,29 @@ export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
   // A candidate invalidated for a policy violation is never repaired in place (the implementer may not touch the
   // protected paths it changed): after a person's resume the worktree is restored first (e2e Nm7).
   if (cand.status === 'INVALIDATED') return violatingCandidate(ctx, cand);
+  const attempt = currentAttempt(ctx);
+  const repairScope = readJsonIfExists<{ brief: { scope?: string[] } }>(briefPath(ctx, attempt))?.brief.scope;
+  const previous = repairScope && attempt > 1 ? attemptCandidateId(ctx, attempt - 1) : null;
+  let scopeAdvisory;
+  if (previous && repairScope) {
+    const from = getCandidate(ctx.db, previous).commitSha;
+    const names = await git(ctx.run.repoRoot, ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--name-only', '-z', from, cand.commitSha, '--']);
+    const matches = compileGlobs(repairScope, { nocase: false });
+    scopeAdvisory = { attempt, scope: repairScope, outside: names.split('\0').filter((path) => path && !matches(path)) };
+  }
   const existing = currentEvidenceReport(ctx.db, ctx.run.id, cand.id);
   // A person's fail-before answer, or a resume after a probe that was not established, makes the probe's part stale.
-  if (existing && isFresh(existing.report, { candidate: cand, snapshot: ctx.snapshot, contract }) && !failBeforeStale(ctx, cand, existing)) return act(ctx, cand, existing);
+  let retryFailedAttempts: ReadonlySet<string> | undefined;
+  if (existing && isFresh(existing.report, { candidate: cand, snapshot: ctx.snapshot, contract }) && !failBeforeStale(ctx, cand, existing)) {
+    retryFailedAttempts = await sameTreeRecheck(ctx, cand, existing);
+    if (!retryFailedAttempts) {
+      if (scopeAdvisory && existing.report.repair_scope?.attempt !== attempt) {
+        const updated = saveEvidenceReport({ db: ctx.db, runDir: ctx.runDir, candidate: cand, report: { ...existing.report, repair_scope: scopeAdvisory }, clock: ctx.clock });
+        return act(ctx, cand, updated);
+      }
+      return act(ctx, cand, existing);
+    }
+  }
 
   // 1. Implementation scope: the gate the hooks only assist.
   let scope = cand.scope ?? (await inspectScope({ repoRoot: ctx.run.repoRoot, baseRev: ctx.run.baseRevision!, candidateRev: cand.commitSha, snapshot: ctx.snapshot, contractAllowedPaths: contract.allowed_paths }));
@@ -111,9 +134,10 @@ export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
   const checkoutDir = join(runWorktreeRoot(ctx), `check-${cand.seq}`);
   await ensureCheckout(ctx, cand, checkoutDir);
   try {
-    const collected = await collectVerificationEvidence<StepResult>(ctx, cand, { checkoutDir, scope, notes: authorizedOnceNotes, checkpoint: () => safePoint(ctx), onGate: (g) => recordGate(ctx, g), exploration: true });
+    const collected = await collectVerificationEvidence<StepResult>(ctx, cand, { checkoutDir, scope, ...(retryFailedAttempts ? { retryFailedAttempts } : {}), notes: authorizedOnceNotes, checkpoint: () => safePoint(ctx), onGate: (g) => recordGate(ctx, g), exploration: true });
     if ('stopped' in collected) return collected.stopped;
     const { report, evaluation, security, scan } = collected.evidence;
+    if (scopeAdvisory) report.repair_scope = scopeAdvisory;
     if (security.status === 'fail') {
       for (const f of scan.findings) {
         recordFailure(ctx.db, { runId: ctx.run.id, candidateId: cand.id, source: 'check', sourceId: `secret-scan:${cand.id}:${f.file}:${f.line ?? 0}`, fingerprint: `secret-scan:${f.rule}:${f.file}`, excerpt: `potential secret (${f.rule}) at ${f.file}${f.line ? `:${f.line}` : ''}; value redacted` }, ctx.clock);
@@ -138,6 +162,27 @@ export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
       }
     }
   }
+}
+
+/** Persist the exact failed rows before dispatch. Re-entry can only launch a child of one of those rows once. */
+async function sameTreeRecheck(ctx: RunContext, cand: CandidateRecord, existing: EvidenceReportRecord): Promise<Set<string> | undefined> {
+  if (existing.verdict !== 'FAIL' || existing.report.ui.some((j) => j.status !== 'PASSED')) return;
+  const id = `dec-${ctx.run.id}-recheck-${cand.id}`;
+  const saved = getDecision(ctx.db, id)?.data as { report_id: string; failed_rows: string[] } | undefined;
+  if (saved) return saved.report_id === existing.id ? new Set(saved.failed_rows) : undefined;
+  const stalled = stalledRepair(ctx, cand);
+  if (!stalled?.failingChecks.length) return;
+  const base = await baseComparison(ctx, ctx.run.baseRevision!, cand.commitSha);
+  const rows = listCheckRuns(ctx.db, { runId: ctx.run.id, candidateId: cand.id });
+  const failedRows: string[] = [];
+  for (const check of existing.report.checks.filter((c) => c.status !== 'PASSED')) {
+    if (check.status !== 'FAILED' || ctx.snapshot.config.checks[check.id]?.kind !== 'command' || !base.checks?.some((c) => c.checkId === check.id && c.status === 'PASSED')) return;
+    const last = rows.filter((r) => r.checkId === check.id && !r.voided).at(-1);
+    if (!last || last.status !== 'FAILED') return;
+    failedRows.push(last.id);
+  }
+  decide(ctx, { id, kind: 'repair.same-tree-recheck', summary: `Rechecking ${stalled.failingChecks.join(', ')} on unchanged candidate ${cand.seq}`, data: { report_id: existing.id, failed_rows: failedRows, checks: stalled.failingChecks } });
+  return new Set(failedRows);
 }
 
 type AuthorizationOutcome = { kind: 'not-applicable' } | { kind: 'denied' } | { kind: 'blocked'; result: StepResult } | { kind: 'granted'; scope: ScopeReport; notes: string[] };
@@ -306,6 +351,9 @@ async function violatingCandidate(ctx: RunContext, cand: CandidateRecord): Promi
       hypotheses: [{ statement: 'The previous attempt edited paths the policy protects, so its work cannot be verified or delivered', supporting: reasons.join('; ') || 'policy violation recorded for the candidate' }],
       experiment: 'Compare the worktree with the contract allowed paths before changing anything and list what the task still needs',
       expected_observation: 'No protected path differs from the base revision, and the remaining work lies inside the allowed paths',
+      verdict: [{ id: 'implementation-scope', status: 'FAILED' }],
+      reason: reasons.join(', ').split(/\r?\n/)[0] || 'Implementation scope denied the candidate',
+      scope: contract.allowed_paths,
       scoped_fix: `Redo the work of attempt ${cand.attempt} starting from ${from}, keeping every change inside ${contract.allowed_paths.join(', ')}`,
       post_fix_checks: contract.required_check_ids,
       preserved_constraints: [`Never edit protected paths: ${ctx.snapshot.effective_protected_paths.join(', ')}`, 'Keep the behaviour tests that prove the acceptance criteria'],

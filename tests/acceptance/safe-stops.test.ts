@@ -77,7 +77,10 @@ describe.skipIf(!READY)('acceptance: safe stops (spec section 2)', () => {
     const l = lab();
     writeScenario(l, scenario({ implementer: [GOOD_IMPLEMENTATION()] }, { loggedIn: false }));
     const run = startLabRun(l, GOAL);
-    await drive(l, run.id);
+    const hostEnv = { ...process.env };
+    delete hostEnv.ANTHROPIC_API_KEY;
+    delete hostEnv.CLAUDE_CODE_OAUTH_TOKEN;
+    await drive(l, run.id, { hostEnv });
 
     assertPreserved(l, run.id, 'BLOCKED', new RegExp(`credentials[\\s\\S]*Run \`[^\`]+\`[\\s\\S]*orbit resume ${run.id}`));
     expect(listWorkers(l.db(), { runId: run.id })).toEqual([]);
