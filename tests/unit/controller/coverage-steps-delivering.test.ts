@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { evidenceSections } from '../../../src/delivery/pr-evidence.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -173,12 +174,13 @@ describe('a delivery mode', () => {
     lab.deps.github = () => new FakeGitHub({ statePath: join(lab.base, 'gh.json') }) as never;
     expect(await run()).toEqual({ progressed: true });
     expect(state()).toBe('AWAITING_CI');
-    const input = hooks.deliver.mock.calls[0]![0] as { candidate: { id: string }; evidence: { verdict: string }; review: { id: string }; report: { title: string; summary: string } };
+    const input = hooks.deliver.mock.calls[0]![0] as import('../../../src/delivery/deliver.ts').DeliverInput;
     expect(input.candidate.id).toBe(cand.id);
     expect(input.report.title).toBe('Add a mul function to the calculator.');
-    expect(input.report.summary).toContain('Acceptance criteria:');
-    expect(input.report.summary).toContain('- AC-1 (unverified): mul(a, b) returns the product');
-    expect(input.report.summary).toContain('- unit: PASSED');
+    const sections = evidenceSections(input.report.details!).join('\n');
+    expect(sections).toContain('## Acceptance criteria');
+    expect(sections).toMatch(/\| AC-1 \| mul\(a, b\) returns the product.*\| unverified \|/);
+    expect(sections).toContain('- unit: PASSED');
     const file = JSON.parse(readFileSync(join(lab.ctx().runDir, DELIVERY_FILE), 'utf8'));
     expect(file).toMatchObject({ commit: cand.commitSha, tree: cand.treeHash, branch: `orbit/${lab.runId}`, pr: { number: 7, url: 'https://example.test/pr/7', state: 'open', isDraft: true }, pr_skipped: null, warnings: ['one warning'] });
     expect(getCandidate(lab.db, cand.id).status).toBe('DELIVERED');

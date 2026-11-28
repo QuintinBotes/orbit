@@ -175,7 +175,7 @@ export async function collectVerificationEvidence<S = never>(ctx: RunContext, ca
   // A dependency audit that could not run on this candidate is unverified, never silently a pass (a blocking one stopped the install).
   if (install.audit && install.audit.blocking.length === 0 && install.audit.summary) disclose(install.audit.summary);
   // Waived or advisory SAST findings, and SARIF that could not be read, are disclosed with the evidence.
-  for (const v of sastVerdicts) if (v.note && (v.comparison !== undefined || !v.classification || v.classification.excepted.length > 0 || v.classification.advisory.length > 0)) disclose(v.note);
+  for (const v of sastVerdicts) if (v.note && (v.comparison === null || !v.classification || v.classification.excepted.length > 0 || v.classification.advisory.length > 0)) disclose(v.note);
   if (security.status === 'fail') {
     report.verdict = 'FAIL';
     failReasons.push(...security.reasons);

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classifyStaticFindings, findOnPath, judgeSastResult, parseSarif, sastCheckIds, scanCandidateSecrets, secretSeverity, type SastFinding } from '../../../src/controller/security.ts';
+import { classifyStaticFindings, findOnPath, judgeSastResult, parseSarif, sastSnapshot, sastCheckIds, scanCandidateSecrets, secretSeverity, type SastFinding } from '../../../src/controller/security.ts';
 import { defaultStaticSecurity } from '../../../src/policy/config.ts';
 import type { PolicySnapshot, StaticSecurityConfig } from '../../../src/policy/types.ts';
 
@@ -250,6 +250,22 @@ describe('judgeSastResult', () => {
     writeFileSync(p, sarif(results));
     return p;
   }
+
+  it('matches a shifted source line from the committed blobs and treats a duplicate as new', async () => {
+    const path = 'src/example.ts';
+    const oldText = 'export const flagged = 1;\n';
+    const { repo, base, head } = repoWith({ [path]: '\n' + oldText + oldText }, { [path]: oldText });
+    const result = (lines: number[]) => ({ checkId: 'audit', status: 'FAILED', artifacts: [{ path: sarifFile(lines.map((startLine) => ({
+      ruleId: 'example', level: 'error', locations: [{ physicalLocation: { artifactLocation: { uri: path }, region: { startLine } } }],
+    }))) }] });
+    writeFileSync(join(repo, path), 'untrusted working copy\n');
+    const current = result([2, 3]);
+    const v = judgeSastResult(current, 'audit', policy, 0, { base: await sastSnapshot(result([1]), repo, base), candidate: await sastSnapshot(current, repo, head) });
+    expect(v.status).toBe('FAILED');
+    expect(v.comparison?.existing.map((f) => f.line)).toEqual([2]);
+    expect(v.comparison?.added.map((f) => f.line)).toEqual([3]);
+    expect(v.comparison?.fixed).toEqual([]);
+  });
 
   it('compares duplicate and shifted findings, reports fixes, and keeps an unreadable baseline conservative (#317)', () => {
     const res = (ids: string[]) => ({ checkId: 'sast', status: 'PASSED', artifacts: [{ path: sarifFile(ids.map((id) => ({ ruleId: id, level: 'error', partialFingerprints: { primaryLocationLineHash: id }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/app.ts' }, region: { startLine: 12 } } }] }))) }] });
