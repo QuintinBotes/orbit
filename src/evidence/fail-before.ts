@@ -511,6 +511,7 @@ function toCheckRun(r: ProbeRow): CheckRunRecord {
     timedOut: status === 'TIMEOUT',
     cancelled: status === 'CANCELLED',
     flaky: false,
+    voided: false,
     rerunOf: null,
     pid: r.pid,
     logPath: r.log_path,

@@ -11,7 +11,10 @@ import { TERMINAL_STATES, type RunState } from '../core/run-states.ts';
 import { isFailureClass, type FailureClass } from '../controller/failure-class.ts';
 import type { ControllerDeps } from '../controller/context.ts';
 import { listDecisions } from '../storage/decisions.ts';
-import { LabHost, writeLabScenario } from './lab.ts';
+import { localExecutor } from './live.ts';
+import { listCandidates } from '../evidence/store.ts';
+import type { RunRecord } from '../controller/run-store.ts';
+import { LabHost, writeLabScenario, type Lab } from './lab.ts';
 import { defaultCheck } from '../policy/config.ts';
 import { addAssertion, APPROVE, diagnosis, GOAL, GOOD_IMPLEMENTATION, implementer, NOT_FOUND_TEXT, planner, REGRESSION_DIAGNOSIS, review, scenario, SRC_FIX_REGRESSION, SRC_REGRESSION, SRC_TEXT, TEST_TEXT, TEXT_CRITERION } from './script.ts';
 import type { ScenarioRow } from './scorecard.ts';
@@ -41,6 +44,7 @@ export interface LabScenario {
   files?: Record<string, string>;
   tweak?: (c: OrbitConfig) => void;
   expect: LabExpectation;
+  inspect?: (lab: Lab, run: RunRecord) => Promise<string[]>;
 }
 
 const LOW = {
@@ -114,6 +118,46 @@ const TEST_1_GONE = review('APPROVE', [{ ...TEST_1, severity: 'info', claim: 'TE
 
 export const LAB_SCENARIOS: readonly LabScenario[] = [
   {
+    id: 'stale-check-results',
+    issue: 278,
+    title: 'a tracked rewrite before another check blocks preflight on every retry',
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    tweak: (c) => {
+      c.checks = {};
+      withChecks(c, { fmt: ['sh', '-c', 'echo rewritten >> README.md'], verify: ['true'] });
+    },
+    expect: { state: 'BLOCKED', failureClass: 'environment', attempts: 0, reason: 'check fmt rewrote' },
+  },
+  {
+    id: 'last-check-rewrites',
+    issue: 316,
+    title: 'a tracked rewrite by the only check blocks preflight',
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    tweak: (c) => {
+      c.checks = {};
+      withChecks(c, { fmt: ['sh', '-c', 'echo rewritten >> README.md'] });
+    },
+    expect: { state: 'BLOCKED', failureClass: 'environment', attempts: 0, reason: 'check fmt rewrote' },
+  },
+  {
+    id: 'independent-benchmark-checkouts',
+    issue: 333,
+    title: 'a hidden check that passes only on a second invocation cannot qualify a benchmark task',
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, run) {
+      const candidate = listCandidates(lab.db(), run.id).at(-1);
+      if (!candidate || !run.baseRevision) return ['no candidate or base revision for benchmark calibration'];
+      const executor = localExecutor({ remote: () => lab.repo });
+      const problems = await executor.validate({
+        id: 'calibration', repository: 'QuintinBotes/orbit', issue: 'https://github.com/QuintinBotes/orbit/issues/333',
+        goal: GOAL, commit: run.baseRevision, reference: candidate.commitSha, setup: null,
+        acceptance: { paths: ['tests/unit/server.test.ts'], command: ['sh', '-c', 'if test -f marker; then exit 0; fi; touch marker; exit 1'] },
+      });
+      return problems.some((p) => p.startsWith('the held-out check does not pass on the accepted fix')) ? [] : ['expected the clean reference to reject a check that requires a leftover marker', ...problems];
+    },
+  },
+  {
     id: 'advisory-finding-repaired',
     issue: 130,
     title: 'a review that asks for repair through an advisory finding only is repaired, and the repaired tree is delivered on an APPROVE',
@@ -178,8 +222,8 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     issue: 133,
     title: 'a check checkout that is made again gets its dependencies installed again, so the first candidate is verified without losing an attempt',
     files: { 'scripts/needs-dep.mjs': NEEDS_DEP },
-    // A check rewrites a tracked file in the candidate's checkout, so the controller verifies in a new one (#133, #158).
-    tweak: (c) => withChecks(c, { build: ['sh', '-c', 'case "$PWD" in */check-*) echo "// rewritten by a check" >> src/main.ts ;; esac'], 'dist-check': ['node', 'scripts/needs-dep.mjs'] }),
+    // The first attempt rewrites a tracked file in the candidate's checkout, so the controller verifies in a new one (#133, #158).
+    tweak: (c) => withChecks(c, { build: ['sh', '-c', 'case "$PWD:$ORBIT_ARTIFACTS_DIR" in */check-*:*/build/artifacts) echo "// rewritten by a check" >> src/main.ts ;; esac'], 'dist-check': ['node', 'scripts/needs-dep.mjs'] }),
     roles: { implementer: [GOOD_IMPLEMENTATION()] },
     expect: { state: 'SUCCEEDED', attempts: 1 },
   },
@@ -371,6 +415,7 @@ export async function runLabScenario(host: LabHost, s: LabScenario, extra: Parti
     if (e.reason !== undefined && !(run.outcomeReason ?? '').includes(e.reason)) p.push(`the outcome reason does not say "${e.reason}": ${run.outcomeReason ?? '(none)'}`);
     const kinds = new Set(listDecisions(db, run.id).map((d) => d.kind));
     for (const k of e.decisions ?? []) if (!kinds.has(k)) p.push(`no ${k} decision was recorded`);
+    if (s.inspect && p.length === 0) p.push(...await s.inspect(lab, run));
     row.problems = p;
     row.result = p.length === 0 ? 'pass' : 'fail';
   } catch (err) {

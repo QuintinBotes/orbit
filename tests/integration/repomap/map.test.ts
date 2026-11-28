@@ -241,10 +241,28 @@ describe('the prompt slice (#175 FR-004)', () => {
     expect(small).toMatch(/\[\d+ more files not shown\]/);
   });
 
-  it('is skipped for a repository under the size threshold, and when the goal names no tracked path', async () => {
+  it('is skipped for a repository under the size threshold', async () => {
     const map = await buildRepoMap(repoWith(FIXTURE), 'HEAD');
     expect(promptSlice(map, 'Rework src/a.ts', { tokens: 1500, minFiles: map.files.length + 1 })).toBeNull();
-    expect(promptSlice(map, 'Make the docs nicer', { tokens: 1500, minFiles: 0 })).toBeNull();
+  });
+
+  it('ranks unnamed files by importers and goal words, with reproducible ties and a token limit', async () => {
+    const repo = repoWith({
+      'reports/exportPage.ts': "import '../shared';", 'billing/invoice.ts': "import '../shared';",
+      'app.ts': "import './reports/exportPage'; import './billing/invoice'; import './shared';",
+      'shared.ts': '', 'tests/page.test.ts': "import '../reports/exportPage'; import '../billing/invoice';",
+      'generated.ts': '// @generated',
+    });
+    const map = await buildRepoMap(repo, 'HEAD');
+    const ranked = (files: typeof map.files, tokens = 1500) => promptSlice({ ...map, files }, 'EXPORT reports', { tokens, minFiles: 0 });
+    const slice = ranked(map.files)!;
+    expect(slice).toContain('ranked');
+    expect(slice.match(/^.+? \(\d+ bytes/gm)?.map((s) => s.split(' (')[0])).toEqual(['reports/exportPage.ts', 'shared.ts', 'billing/invoice.ts', 'app.ts']);
+    expect(slice).toContain('tests: tests/page.test.ts');
+    expect(slice).toContain('imports: shared.ts');
+    expect(ranked([...(await buildRepoMap(repo, 'HEAD')).files].reverse())).toBe(slice);
+    expect(estimateTokens(ranked(map.files, 100)!)).toBeLessThanOrEqual(100);
+    expect(ranked(map.files.filter((f) => f.test || f.generated))).toBeNull();
   });
 });
 

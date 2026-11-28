@@ -19,7 +19,7 @@ import { EXIT, UsageError } from '../exit.ts';
 import { json } from '../io.ts';
 import { ORBIT_VERSION } from '../version.ts';
 
-export const BENCH_USAGE = 'orbit bench --tier lab [--without <stage>] | --tier live --budget <usd> --approved-by <name> [--baseline] [--catalog <file>]   [--only <ids>] [--false-dones <file>] [--out <dir>] [--json]';
+export const BENCH_USAGE = 'orbit bench --tier lab [--without <stage>] | --tier live --budget <usd> --approved-by <name> [--baseline] [--goal-baseline] [--catalog <file>]   [--only <ids>] [--false-dones <file>] [--out <dir>] [--json]';
 
 export const BENCH_OPTIONS: OptionSpec = {
   tier: { type: 'string', valueName: 'tier', description: 'lab (fake providers, no model, deterministic) or live (real providers; spends money)' },
@@ -27,6 +27,7 @@ export const BENCH_OPTIONS: OptionSpec = {
   budget: { type: 'string', valueName: 'usd', description: `live: the most the whole tier may spend, in US dollars; required, no default. Each of the ${RUNS_PER_GOAL} runs per goal gets an equal share as its cap` },
   'approved-by': { type: 'string', valueName: 'name', description: 'live: the owner who approved this run and its budget; recorded in the scorecard' },
   baseline: { type: 'boolean', description: 'live: also attempt every goal with one plain claude -p session per run and report the difference' },
+  'goal-baseline': { type: 'boolean', description: 'live: compare against the native Claude /goal loop under the same total budget' },
   catalog: { type: 'string', valueName: 'file', description: 'live: the goal catalog (default data/bench/live-goals.json in the Orbit checkout)' },
   only: { type: 'string', valueName: 'ids', description: 'run only these scenario or goal ids, comma separated; writes no scorecard unless --out is given' },
   'false-dones': { type: 'string', valueName: 'file', description: 'the false-done file the headline reads (default docs/scorecards/false-dones.json in the Orbit checkout)' },
@@ -49,7 +50,7 @@ export async function benchCommand(args: Args, ctx: CliContext): Promise<number>
   const root = ctx.seams.bench?.root ?? orbitCheckoutRoot();
   const only = args.str('only');
   const lab = tier === 'lab';
-  for (const [flag, onTier] of [['without', 'lab'], ['budget', 'live'], ['approved-by', 'live'], ['catalog', 'live'], ['baseline', 'live']] as const) {
+  for (const [flag, onTier] of [['without', 'lab'], ['budget', 'live'], ['approved-by', 'live'], ['catalog', 'live'], ['baseline', 'live'], ['goal-baseline', 'live']] as const) {
     if ((args.str(flag) !== undefined || args.bool(flag)) && onTier !== tier) throw new UsageError(`--${flag} is for the ${onTier} tier`, BENCH_USAGE);
   }
   const falseDonesPath = resolve(ctx.cwd, args.str('false-dones') ?? join(root, 'docs', 'scorecards', 'false-dones.json'));
@@ -73,7 +74,7 @@ export async function benchCommand(args: Args, ctx: CliContext): Promise<number>
     } catch (err) {
       throw new UsageError(`--without: ${(err as Error).message}`, BENCH_USAGE);
     }
-    const rows = await runLabTier({ scenarios, root, onRow: progress });
+    const rows = await runLabTier({ scenarios, root, tweak: off?.enabled, onRow: progress });
     const without = off ? { stage: stage!, rows: await runLabTier({ scenarios, root, deps: off.deps ?? {}, ...(off.tweak ? { tweak: off.tweak } : {}), onRow: progress }) } : undefined;
     card = buildScorecard({ tier, orbitVersion: ORBIT_VERSION, generatedAt: new Date(ctx.clock.now()).toISOString(), rows, falseDones, ...(without ? { without } : {}) });
   } else {
@@ -96,9 +97,10 @@ export async function benchCommand(args: Args, ctx: CliContext): Promise<number>
       throw new OrbitError('CONFIG_INVALID', (err as Error).message);
     }
     const baseline = args.bool('baseline');
-    ctx.io.err(`live tier: ${goals.length} goal(s) x ${RUNS_PER_GOAL} runs${baseline ? ' and the plain-session baseline' : ''}, ${plannedSessions(goals.length, baseline)} sessions, budget $${budget.toFixed(2)}, approved by ${approvedBy}\n`);
-    const out = await runLiveTier({ goals, budgetUsd: budget, baseline, executor: ctx.seams.bench?.liveExecutor ?? localExecutor(), onRow: progress });
-    card = buildScorecard({ tier, orbitVersion: ORBIT_VERSION, generatedAt: new Date(ctx.clock.now()).toISOString(), rows: out.rows, falseDones, ...(out.baseline ? { baseline: out.baseline } : {}), approval: { by: approvedBy, budget_usd: budget } });
+    const goalBaseline = args.bool('goal-baseline');
+    ctx.io.err(`live tier: ${goals.length} goal(s) x ${RUNS_PER_GOAL} runs${baseline ? ' and the plain-session baseline' : ''}${goalBaseline ? ' and the native /goal baseline' : ''}, ${plannedSessions(goals.length, baseline, goalBaseline)} sessions, budget $${budget.toFixed(2)}, approved by ${approvedBy}\n`);
+    const out = await runLiveTier({ goals, budgetUsd: budget, baseline, goalBaseline, executor: ctx.seams.bench?.liveExecutor ?? localExecutor(), onRow: progress });
+    card = buildScorecard({ tier, orbitVersion: ORBIT_VERSION, generatedAt: new Date(ctx.clock.now()).toISOString(), rows: out.rows, falseDones, ...(out.baseline ? { baseline: out.baseline } : {}), ...(out.native ? { nativeGoal: { rows: out.native, trials: RUNS_PER_GOAL } } : {}), approval: { by: approvedBy, budget_usd: budget } });
   }
 
   // A partial run (--only) must not overwrite the version's scorecard.

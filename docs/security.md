@@ -424,3 +424,5 @@ hard caps, protected paths, check definitions, tests or base role prompts. See
 
 Report privately through GitHub security advisories, as described in
 [SECURITY.md](../SECURITY.md). Do not open public issues for vulnerabilities.
+
+Goal words from an issue can influence the ordering of files in the repository map. Ranked files provide navigation hints within the frozen tree. The contract and path policy govern edit scope.

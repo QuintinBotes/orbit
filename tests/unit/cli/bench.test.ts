@@ -44,7 +44,7 @@ describe('orbit bench (#172)', () => {
     const help = commandHelp(def);
     expect(help).toContain('--tier <tier>');
     expect(help).toMatch(/lab \(fake providers, no model, deterministic\) or live \(real providers; spends money\)/);
-    expect(help).toContain('diagnosis, fail-before (scope, secrets, verification are gates and cannot be turned off)');
+    expect(help).toContain('diagnosis, fail-before, repo-map (scope, secrets, verification are gates and cannot be turned off)');
   });
 
   it('needs a tier, and refuses options of the other tier and a stage that is a gate', async () => {
@@ -87,6 +87,30 @@ describe('orbit bench (#172)', () => {
     expect(r.out).toContain('Orbit minus the plain session: pass rate +90.0 points');
     expect(r.out).toContain(`Scorecard written to ${file}`);
     expect(ex.calls.filter((c) => c.startsWith('plain'))).toHaveLength(60);
+  });
+
+  it('compares all selected arms within one budget, counting only complete goal groups', async () => {
+    const executor = fakeExecutor();
+    const caps: number[] = [];
+    let attempts = 0;
+    executor.validate = async (g) => g.id === 'goal-2' ? ['invalid grader'] : [];
+    executor.nativeGoal = { checkSupport() {}, run: async (g, cap) => {
+      caps.push(cap);
+      return { ...await executor.orbit(g, cap), accepted: ++attempts === 1 };
+    } };
+    const output = await bench(['--tier', 'live', '--only', 'goal-1,goal-2', '--catalog', CATALOG_20, '--approved-by', 'owner', '--budget', '18', '--baseline', '--goal-baseline', '--json'], executor);
+    expect(output.code, output.err).toBe(0);
+    expect(caps).toEqual([1, 1, 1]);
+    const card = JSON.parse(output.out).scorecard as Scorecard;
+    expect(card.repeated_trials).toMatchObject({
+      trials_per_goal: 3, excluded: ['goal-2'], goals: [{ goal: 'goal-1', accepted: { orbit: 3, plain: 3, native_goal: 1 } }],
+      summary: { orbit: { all: 1, any: 1 }, native_goal: { all: 0, any: 1 } },
+    });
+    const unsupported = fakeExecutor();
+    unsupported.nativeGoal = { checkSupport() { throw new Error('native goal unavailable'); }, run: executor.nativeGoal.run };
+    const refused = await bench(['--tier', 'live', '--catalog', CATALOG_20, '--approved-by', 'owner', '--budget', '18', '--goal-baseline'], unsupported);
+    expect(refused.err).toContain('native goal unavailable');
+    expect(unsupported.calls).toEqual([]);
   });
 
   it('--only runs the named goals and writes no scorecard unless --out is given; an unknown id is refused', async () => {

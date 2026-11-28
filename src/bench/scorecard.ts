@@ -30,7 +30,16 @@ export interface FalseDoneRecord {
   link: string;
 }
 
+export interface TrialDetails {
+  cli_version: string | null;
+  models: string[];
+  stop_reason: string;
+  claimed_complete: boolean | null;
+  measured_spend_usd: number | null;
+}
+
 export interface ScenarioRow {
+  details?: TrialDetails;
   /** The scenario id; for the live tier the goal id and the run, such as orbit-208#2. */
   id: string;
   /** The issue the scenario or goal was written from: #130 for Orbit's own, else its URL. */
@@ -100,6 +109,8 @@ export interface Scorecard {
   scenarios: ScenarioRow[];
   comparison: Comparison | null;
   baseline: Baseline | null;
+  native_goal?: Baseline;
+  repeated_trials?: ReturnType<typeof repeatedTrials>;
   /** Live tier: who approved the run and the budget it was given; null in the lab tier. */
   approval: { by: string; budget_usd: number } | null;
 }
@@ -130,6 +141,37 @@ export function falseDoneHeadline(rows: readonly ScenarioRow[], records: readonl
   return { delivered, count: mine.length, rate: delivered === 0 ? null : round(mine.length / delivered), records: mine };
 }
 
+/** Compare every arm over the same goals. A partial triplet cannot establish repeatability. */
+function repeatedTrials(arms: Record<string, readonly ScenarioRow[]>, expected: number) {
+  const grouped = Object.fromEntries(Object.entries(arms).map(([name, rows]) => {
+    const groups = new Map<string, ScenarioRow[]>();
+    for (const row of rows) {
+      const goal = row.id.replace(/#\d+$/, '');
+      const group = groups.get(goal) ?? [];
+      group.push(row);
+      groups.set(goal, group);
+    }
+    return [name, groups] as const;
+  }));
+  const ids = new Set(Object.values(grouped).flatMap((groups) => [...groups.keys()]));
+  const excluded: string[] = [];
+  const goals: { goal: string; accepted: Record<string, number> }[] = [];
+  for (const id of ids) {
+    const counts: Record<string, number> = {};
+    for (const [arm, groups] of Object.entries(grouped)) {
+      const rows = groups.get(id) ?? [];
+      if (rows.length === expected && rows.every((r) => r.result !== 'invalid')) counts[arm] = rows.filter((r) => r.result === 'pass').length;
+    }
+    if (Object.keys(counts).length === Object.keys(arms).length) goals.push({ goal: id, accepted: counts });
+    else excluded.push(id);
+  }
+  const summary = Object.fromEntries(Object.keys(arms).map((arm) => [arm, {
+    all: goals.filter((g) => g.accepted[arm] === expected).length,
+    any: goals.filter((g) => g.accepted[arm]! > 0).length,
+  }]));
+  return { trials_per_goal: expected, goals, excluded, summary };
+}
+
 export interface BuildInput {
   tier: Tier;
   orbitVersion: string;
@@ -140,6 +182,7 @@ export interface BuildInput {
   without?: { stage: string; rows: readonly ScenarioRow[] };
   /** The rows of the plain-session baseline (live tier). */
   baseline?: readonly ScenarioRow[];
+  nativeGoal?: { rows: readonly ScenarioRow[]; trials: number };
   approval?: { by: string; budget_usd: number };
 }
 
@@ -166,6 +209,10 @@ export function buildScorecard(input: BuildInput): Scorecard {
     scenarios: rows,
     comparison,
     baseline: input.baseline ? baselineOf(countsOf(rows), input.baseline) : null,
+    ...(input.nativeGoal ? {
+      native_goal: baselineOf(countsOf(rows), input.nativeGoal.rows),
+      repeated_trials: repeatedTrials({ orbit: rows, ...(input.baseline ? { plain: input.baseline } : {}), native_goal: input.nativeGoal.rows }, input.nativeGoal.trials),
+    } : {}),
     approval: input.approval ?? null,
   };
 }
@@ -233,6 +280,15 @@ export function renderScorecard(card: Scorecard): string {
     const sign = (n: number | null, f: (v: number) => string): string => (n === null ? 'n/a' : `${n >= 0 ? '+' : '-'}${f(Math.abs(n))}`);
     out.push('', `Plain claude -p session on the same goals: ${totals(b.counts)}`, ...rowsOf(b.rows));
     out.push(`Orbit minus the plain session: pass rate ${sign(b.difference.pass_rate, (v) => `${(v * 100).toFixed(1)} points`)}, cost per accepted task ${sign(b.difference.cost_per_pass_usd, usd)}`);
+  }
+  if (card.native_goal && card.repeated_trials) {
+    const b = card.native_goal;
+    const groups = card.repeated_trials;
+    out.push('', `Claude /goal on the same tasks: ${totals(b.counts)}`, ...rowsOf(b.rows));
+    for (const row of b.rows) for (const problem of row.problems) out.push(`${row.id}: ${problem}`);
+    for (const g of groups.goals) out.push(`${g.goal}: ${Object.entries(g.accepted).map(([name, n]) => `${name} ${n}/${groups.trials_per_goal}`).join(', ')}`);
+    for (const [name, s] of Object.entries(groups.summary)) out.push(`${name}: ${s.all} of ${groups.goals.length} goals passed every trial, ${s.any} passed at least once`);
+    if (groups.excluded.length) out.push(`Incomplete groups excluded: ${groups.excluded.join(', ')}`);
   }
   return `${out.join('\n')}\n`;
 }

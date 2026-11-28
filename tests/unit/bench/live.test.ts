@@ -165,6 +165,7 @@ describe('live executor: the held-out check judges a goal only when it fails bef
     dirs.push(base);
     const repo = join(base, 'src-repo');
     mkdirSync(join(repo, 'test'), { recursive: true });
+    writeFileSync(join(repo, '.gitignore'), 'ignored-marker\n');
     writeFileSync(join(repo, 'value.mjs'), 'export const value = 1;\n');
     git(repo, 'init', '-q', '-b', 'main');
     git(repo, 'add', '-A');
@@ -185,6 +186,14 @@ describe('live executor: the held-out check judges a goal only when it fails bef
     expect(await ex.validate(goal(p))).toEqual([]);
     expect((await ex.validate(goal(p, ['true'])))[0]).toMatch(/already passes on/);
     expect((await ex.validate(goal(p, ['false'])))[0]).toMatch(/does not pass on the accepted fix/);
+  });
+
+  it.each(['marker', 'ignored-marker'])('rejects a held-out check that passes only when the base run left %s', async (marker) => {
+    const pins = pinned();
+    const executor = localExecutor({ remote: () => pins.url });
+    const check = "const fs = require('node:fs'); const file = process.argv[1]; const seen = fs.existsSync(file); fs.writeFileSync(file, 'ran'); process.exit(seen ? 0 : 1)";
+    const problems = await executor.validate(goal(pins, ['node', '-e', check, marker]));
+    expect(problems).toEqual([expect.stringContaining('does not pass on the accepted fix')]);
   });
 
   it('is invalid when the setup fails on the commit: a check that never ran there cannot tell a fix from none', async () => {
@@ -235,11 +244,52 @@ db.close();
     expect([t.end_state, t.delivered, t.accepted, t.problems]).toEqual(['SUCCEEDED', true, true, []]);
   });
 
+  it('runs a native goal under its cap and grades the tree independently of the evaluator', async () => {
+    const pins = pinned();
+    const dir = dirs[0]!;
+    const cli = join(dir, 'claude');
+    const envPath = process.env.PATH;
+    const cfg = process.env.CLAUDE_CONFIG_DIR;
+    process.env.PATH = dir + ':' + envPath;
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    try {
+      writeFileSync(cli, '#!/bin/sh\necho "2.1.138 (Claude Code)"\n', { mode: 0o755 });
+      const executor = () => localExecutor({ remote: () => pins.url }).nativeGoal!;
+      expect(() => executor().checkSupport()).toThrow(/2.1.139/);
+      writeFileSync(cli, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('2.1.139 (Claude Code)'); process.exit(0); }
+if (args[0] !== '-p' || args[1] !== '/goal Make value 2.' || args[args.indexOf('--max-budget-usd') + 1] !== '0.2500') process.exit(2);
+const root = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+fs.mkdirSync(root, {recursive:true});
+const attachment = {type:'goal_status', condition:'Make value 2.', met:true, reason:'feature verified'};
+const id = args[args.indexOf('--session-id') + 1];
+fs.writeFileSync(path.join(root, id + '.jsonl'), JSON.stringify({type:'attachment', attachment}));
+console.log(JSON.stringify({type:'result', total_cost_usd:0.15, modelUsage:{'fixture-model':{}}}));
+`);
+      const native = executor();
+      native.checkSupport();
+      const result = await native.run(goal(pins), 0.25);
+      expect(result).toMatchObject({ accepted: false, spend_usd: 0.15, details: {
+        cli_version: '2.1.139', claimed_complete: true, measured_spend_usd: 0.15, models: ['fixture-model'], stop_reason: 'feature verified',
+      } });
+      writeFileSync(cli, '#!/bin/sh\necho "{}"\n');
+      const unknown = await native.run(goal(pins), 0.25);
+      expect(unknown.details).toMatchObject({ claimed_complete: null, measured_spend_usd: null });
+      expect(unknown.problems).toContain('the native goal evaluator verdict is unavailable');
+    } finally {
+      process.env.PATH = envPath;
+      if (cfg === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = cfg;
+    }
+  });
+
   it('runs the plain session in a clone without the accepted fix, grades its tree, and reads its spend from stdout alone', async () => {
     const p = pinned();
     const bin = join(dirs[0]!, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\n${blind(p.reference)} && exit 7\necho 'export const value = 2;' > value.mjs\necho '{"type":"result","total_cost_usd":0.42}'\necho 'a warning on stderr' >&2\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && { echo '2.1.139 (Claude Code)'; exit 0; }\n${blind(p.reference)} && exit 7\necho 'export const value = 2;' > value.mjs\necho '{"type":"result","total_cost_usd":0.42}'\necho 'a warning on stderr' >&2\n`, { mode: 0o755 });
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path ?? ''}`;
     try {

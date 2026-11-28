@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { requestCancel } from '../../../src/controller/run-store.ts';
 import { reattachCheck, resumeChecks, runChecks } from '../../../src/evidence/runner.ts';
+import { cleanupCandidateCheckout, materializeCandidate } from '../../../src/evidence/candidate.ts';
 import { getCheckRun, listCheckRuns, listFailures } from '../../../src/evidence/store.ts';
 import { isOrbitError } from '../../../src/core/errors.ts';
 import { sh } from '../../unit/evidence/fixtures.ts';
@@ -418,6 +419,56 @@ describe('runChecks: parallelism', () => {
       const e = await setup([rewrite, sleeper('slow')]);
       await expect(run(e, ['fmt', 'slow'], { parallelism }), `parallelism ${parallelism}`).rejects.toSatisfy((err) => isOrbitError(err, 'STALE_EVIDENCE'));
     }
+  });
+
+  it.each([['fmt'], ['clean', 'fmt']])('voids a tracked rewrite by the last serial check (%s)', async (...ids) => {
+    const e = await setup([nodeCheck('clean', ''), nodeCheck('fmt', 'require("fs").appendFileSync("README.md", "rewrite")')]);
+    await expect(run(e, ids)).rejects.toMatchObject({
+      code: 'STALE_EVIDENCE',
+      message: expect.stringContaining('check fmt'),
+      details: expect.objectContaining({ changed: ['README.md'] }),
+    });
+    const rows = listCheckRuns(e.run.db, { runId: e.run.runId });
+    expect(rows.map((r) => [r.checkId, r.voided])).toEqual(ids.map((id) => [id, true]));
+  });
+
+  it('keeps serial evidence reusable when the final check writes only ignored and untracked output', async () => {
+    const e = await setup([nodeCheck('build', 'for (const file of ["cache", "output"]) require("fs").writeFileSync(file, "ok")')],
+      { files: { '.gitignore': 'cache\n' } });
+    const first = await run(e, ['build']);
+    expect(first[0]?.status).toBe('PASSED');
+    expect(await run(e, ['build'])).toEqual(first);
+    expect(listCheckRuns(e.run.db, { runId: e.run.runId })).toHaveLength(1);
+  });
+
+  // Issue #278: the step's retry runs on a fresh checkout, where the recorded results of the voided set were reused
+  // without launching anything, so a check that rewrites a tracked file passed on the second try.
+  it('never reuses results a STALE_EVIDENCE voided: the retry on a fresh checkout runs the checks again and refuses again', async () => {
+    for (const parallelism of [1, 2]) {
+      const runs = marker();
+      const fmt = nodeCheck('fmt', `require("fs").appendFileSync(${JSON.stringify(runs)},"x");const f=require("child_process").execSync("git ls-files",{encoding:"utf8"}).split("\\n")[0];require("fs").appendFileSync(f,"\\n// rewritten\\n")`);
+      const e = await setup([fmt, nodeCheck('slow', '')]);
+      const first = run(e, ['fmt', 'slow'], { parallelism });
+      if (parallelism === 1) await expect(first).rejects.toMatchObject({ code: 'STALE_EVIDENCE', message: expect.stringMatching(/check fmt rewrote/) });
+      else await expect(first).rejects.toSatisfy((err) => isOrbitError(err, 'STALE_EVIDENCE'));
+      const voided = listCheckRuns(e.run.db, { runId: e.run.runId, candidateId: e.candidate.id }).filter((r) => r.status === 'PASSED');
+      expect(voided.length, `parallelism ${parallelism}`).toBeGreaterThan(0);
+      expect(voided.every((r) => r.voided)).toBe(true);
+      await cleanupCandidateCheckout(e.r.repo, e.checkoutDir);
+      await materializeCandidate(e.r.repo, e.candidate.commitSha, e.checkoutDir, { readOnly: false });
+      await expect(run(e, ['fmt', 'slow'], { parallelism })).rejects.toSatisfy((err) => isOrbitError(err, 'STALE_EVIDENCE'));
+      expect(readFileSync(runs, 'utf8')).toBe('xx');
+    }
+  });
+
+  it('a stale checkout no check dirtied still recovers once the tree is restored (issue #278 acceptance 3)', async () => {
+    const e = await setup([nodeCheck('ok', '')]);
+    write(join(e.checkoutDir, 'README.md'), 'dirtied by hand\n');
+    await expect(run(e, ['ok'])).rejects.toSatisfy((err) => isOrbitError(err, 'STALE_EVIDENCE'));
+    sh(e.checkoutDir, 'checkout', '--', '.');
+    const [ok] = await run(e, ['ok']);
+    expect(ok!.status).toBe('PASSED');
+    expect(getCheckRun(e.run.db, ok!.id).voided).toBe(false);
   });
 
   it('returns results in request order and surfaces a launch error after the others settle', async () => {

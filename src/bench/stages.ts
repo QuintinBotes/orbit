@@ -2,11 +2,14 @@
  * What `orbit bench --without <stage>` may turn off (FR-006 of #172), and the gates it never may. A stage is off for
  * every scenario of the run; the scorecard then compares the same scenarios with and without it.
  */
+import { repoMapPolicy } from '../policy/config.ts';
 import type { ControllerDeps } from '../controller/context.ts';
 import type { OrbitConfig } from '../policy/types.ts';
 
 export interface StageOff {
   what: string;
+  /** Setup for the enabled arm when the feature defaults off. */
+  enabled?: (c: OrbitConfig) => void;
   deps?: Partial<ControllerDeps>;
   tweak?: (c: OrbitConfig) => void;
 }
@@ -14,6 +17,11 @@ export interface StageOff {
 export const BENCH_STAGES: Readonly<Record<string, StageOff>> = {
   diagnosis: { what: 'the verifier session that writes the repair brief; without it the brief is the failure records as they are', deps: { withoutDiagnosis: true } },
   'fail-before': { what: 'running the new tests on the base revision (verification.fail_before off)', tweak: (c) => void (c.verification = { ...c.verification, fail_before: 'off' }) },
+  'repo-map': {
+    what: 'the repository map slice in planner and reviewer prompts',
+    enabled: (c) => { c.repo_map = { ...repoMapPolicy(c), prompt_slice: true, prompt_slice_min_files: 0 }; },
+    tweak: (c) => { c.repo_map = { ...repoMapPolicy(c), prompt_slice: false }; },
+  },
 };
 
 /** A run without these is not Orbit, so no comparison may turn them off. */

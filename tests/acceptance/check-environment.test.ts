@@ -60,10 +60,10 @@ describe.skipIf(!READY)('acceptance: checks run in a checkout prepared like the 
       files: { 'scripts/needs-dep.mjs': NEEDS_DEP },
       tweak: (c) =>
         withChecks(c, {
-          // What the reported runs had: a check that rewrites a tracked file in the candidate's checkout, which makes
+          // A transient tracked rewrite on the first check attempt makes
           // the controller throw that checkout away and verify in a new one.
           // (the reported repository's `build` rewrote its committed bundle, and its `dist-check` then found no esbuild).
-          build: ['sh', '-c', 'case "$PWD" in */check-*) echo "// rewritten by a check" >> src/main.ts ;; esac'],
+          build: ['sh', '-c', 'case "$PWD:$ORBIT_ARTIFACTS_DIR" in */check-*:*/build/artifacts) echo "// rewritten by a check" >> src/main.ts ;; esac'],
           'dist-check': ['node', 'scripts/needs-dep.mjs'],
         }),
     });
