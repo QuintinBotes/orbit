@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Controller } from '../../../src/controller/loop.ts';
-import { listCandidates, listEvidenceReports } from '../../../src/evidence/store.ts';
+import { listCandidates, listCheckRuns, listEvidenceReports } from '../../../src/evidence/store.ts';
 import { listDecisions } from '../../../src/storage/decisions.ts';
 import { listWorkers } from '../../../src/storage/workers.ts';
 import { baseScenario, DIAGNOSIS, implementMul, labDeps, makeLab, runState, startLabRun, writeScenario, type Lab } from './harness.ts';
@@ -52,14 +52,17 @@ describe.skipIf(!canStripTypes)('a repair that ends on an already judged tree wi
     const [cand] = listCandidates(l.db(), run.id);
     expect(listCandidates(l.db(), run.id)).toHaveLength(1);
     expect(done.outcomeReason).toBe(
-      `non-progress: attempt 2 ended on tree ${cand!.treeHash.slice(0, 12)}, the tree attempt 1 produced, and verification judged it FAIL again as it did then (failing: unit): the same evidence, diagnosis and repair brief would follow, so no further attempt is dispatched on it`,
+      `non-progress: attempt 2 ended on tree ${cand!.treeHash.slice(0, 12)}, the tree attempt 1 produced, and verification judged it FAIL again as it did then (failing: unit; the failing checks were run twice on this tree): the same evidence, diagnosis and repair brief would follow, so no further attempt is dispatched on it`,
     );
+    const attempts = listCheckRuns(l.db(), { runId: run.id, candidateId: cand!.id, checkId: 'unit' });
+    expect(attempts.map((row) => row.status)).toEqual(['FAILED', 'FAILED']);
+    expect(attempts[1]!.rerunOf).toBe(attempts[0]!.id);
     // One implementation, one diagnosis, one repair: no second diagnosis, no third implementer, no inquiry.
     expect(listWorkers(l.db(), { runId: run.id, role: 'implementer' })).toHaveLength(2);
     expect(listWorkers(l.db(), { runId: run.id, role: 'verifier' })).toHaveLength(1);
     expect(transitions(l, run.id)).toEqual(['PREFLIGHT', 'CONTRACTING', 'PLANNING', 'IMPLEMENTING', 'VERIFYING', 'DIAGNOSING', 'REPAIRING', 'VERIFYING', 'DIAGNOSING', 'EXHAUSTED']);
     // The verdict was reused, not judged again from new check runs.
-    expect(listEvidenceReports(l.db(), run.id)).toHaveLength(1);
+    expect(listEvidenceReports(l.db(), run.id).map((r) => [r.candidateId, r.verdict])).toEqual([[cand!.id, 'FAIL'], [cand!.id, 'FAIL']]);
     const [stop] = listDecisions(l.db(), run.id, { kind: 'repair.non-progress' });
     expect(stop?.data).toMatchObject({ terminate: true, attempt: 2, same_tree_as: 1, tree_hash: cand!.treeHash, verdict: 'FAIL', failing_checks: ['unit'] });
     const outcome = JSON.parse(done.outcomeJson!) as { non_progress?: { terminate: boolean } };
