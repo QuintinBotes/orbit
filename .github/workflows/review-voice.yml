@@ -127,6 +127,12 @@ jobs:
             elif grep -Eiq 'timed? ?out|ETIMEDOUT' "$RUNNER_TEMP/trial.stderr"; then diagnostic="The review timed out."
             elif [[ "$diagnostic" == "Only the exit code was available." ]]; then diagnostic="The CLI returned an unstructured error. Its raw text is private."; fi
           fi
+          if [[ "$result" == "Review unavailable" ]] && {
+            grep -Fqi 'credit balance is too low' "$RUNNER_TEMP/trial.stderr" 2>/dev/null ||
+            jq -e '.error | strings | ascii_downcase | contains("credit balance is too low")' "$report" >/dev/null 2>&1;
+          }; then
+            diagnostic="The review provider reported insufficient credit."
+          fi
           case "$CODE" in 3) result="Review deferred (head moved)" ;; 4|6) result="Review deferred (CI pending or requires a rerun)" ;; esac
           # A process may die after submitting. Confirm only a marked review from this trial's head and time window.
           if [[ "$posted" == unknown && -f "$RUNNER_TEMP/trial-start" ]]; then

@@ -70,6 +70,15 @@ it('identifies an authentication failure without exposing stderr', () => {
   expect(summary).toContain('Authentication failed.');
 });
 
+it.each([
+  [undefined, 'Credit balance is too low: private stderr'],
+  [{ findings: [], posted: false, failure: { mode: 'failed_closed', stage: 'lanes' }, error: 'private prompt: Credit balance is too low' }, ''],
+] as const)('reports insufficient provider credit without publishing raw errors', (report, stderr) => {
+  const { status, summary } = runTrial(7, report, stderr);
+  expect(status).toBe(7);
+  expect(summary).toContain('The review provider reported insufficient credit.');
+});
+
 it('confirms a review submitted just before a crash', () => {
   const reviews = [[{ commit_id: 'abc', submitted_at: '2999-01-01T00:00:00Z', user: { login: 'github-actions[bot]' }, body: '<!-- review-voice {} -->' }]];
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho '${JSON.stringify(reviews)}'\n`);

@@ -16,9 +16,9 @@ jobs:
   verify:
     name: verify (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # 60, not 45: on the macOS runner the integration step alone takes about 29 minutes, and the job reached 45
-    # in the acceptance step with no test failed once the suite grew (#166).
-    timeout-minutes: 60
+    # On a slow macOS run (#346) the benchmark started after 58 minutes. Keep room for its full
+    # ten-minute limit and final validation. The Linux jobs retain their existing limit.
+    timeout-minutes: ${{ matrix.timeout_minutes || 60 }}
     permissions:
       contents: read
     strategy:
@@ -35,6 +35,7 @@ jobs:
             node: '26'
           - os: macos-latest
             node: '24'
+            timeout_minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
