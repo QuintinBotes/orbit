@@ -89,9 +89,9 @@ export interface ToolchainProfile {
  * newest one the SDK in use ships. The empty Directory.Build files stop MSBuild from importing any it finds above the
  * scratch directory.
  */
-const PROBE_TFM = '<TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>';
+export const SDK_TARGET_FRAMEWORK = '<TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>';
 const probeLibrary = (refs: readonly string[] = []) =>
-  `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>${PROBE_TFM}</PropertyGroup>\n${refs.length ? `  <ItemGroup>${refs.map((r) => `<ProjectReference Include="../${r}/${r}.csproj" />`).join('')}</ItemGroup>\n` : ''}</Project>\n`;
+  `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>${SDK_TARGET_FRAMEWORK}</PropertyGroup>\n${refs.length ? `  <ItemGroup>${refs.map((r) => `<ProjectReference Include="../${r}/${r}.csproj" />`).join('')}</ItemGroup>\n` : ''}</Project>\n`;
 export const DOTNET_PROBE_PROJECT: Readonly<Record<string, string>> = {
   'Directory.Build.props': '<Project />\n',
   'Directory.Build.targets': '<Project />\n',

@@ -104,6 +104,10 @@ describe('watchdog', () => {
     touch();
     acquireLease(db, 'r1', 'ctl-1', 60_000, clock);
     expect((await watchdogTick({ db, clock, ownerId: 'ctl-1', ...common })).findings).toEqual([]);
+    // Filesystem mtimes have sub-millisecond precision; Date.now() reads whole milliseconds.
+    const thisMillisecond = (clock.now() + 0.5) / 1000;
+    utimesSync(shimPath(dir, 'output'), thisMillisecond, thisMillisecond);
+    expect((await watchdogTick({ db, clock, ownerId: 'ctl-1', ...common })).findings).toEqual([]);
     expect(getRun(db, 'r1').state).toBe('PREFLIGHT');
     expect(eventTypes(db, 'r1')).not.toContain('watchdog.stall');
   });
