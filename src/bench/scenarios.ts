@@ -430,6 +430,16 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     expect: { state: 'SUCCEEDED', attempts: 1 },
   },
   {
+    id: 'plan-awaits-its-owner', issue: 309, title: 'the owner can read the plan before admitting an implementation attempt',
+    tweak(c) { c.ambiguity.plan_approval = 'always'; },
+    roles: { planner: [planner()] },
+    expect: { state: 'BLOCKED', failureClass: 'awaiting-decision', attempts: 0, reason: 'Review the plan with orbit questions' },
+    async inspect(lab, run) {
+      const q = lab.db().get<{ evidence: string }>("SELECT evidence FROM questions WHERE run_id = ? AND status = 'open'", run.id);
+      return q?.evidence.includes('Mapped tests: tests/unit/server.test.ts') && q.evidence.includes('implementation attempts') ? [] : ['The owner did not receive the mapped tests and admitted budget.'];
+    },
+  },
+  {
     id: 'fail-before-required',
     issue: 65,
     title: 'under fail_before required, new tests that pass on the base revision do not support the criterion, and the repair whose tests fail there does',

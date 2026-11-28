@@ -10,6 +10,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteJson, readJsonIfExists } from '../../core/fsx.ts';
 import { BASELINE_FILE, type BaselineReport } from '../../evidence/baseline.ts';
+import { authorize } from '../../policy/authorize.ts';
+import { pendingPlanRevision } from '../../inquisition/plan-approval.ts';
 import { hashObject } from '../../core/hash.ts';
 import { OrbitError } from '../../core/errors.ts';
 import { draftContract } from '../../contract/draft.ts';
@@ -35,15 +37,18 @@ export async function contractingStep(ctx: RunContext): Promise<StepResult> {
   const stop = await safePoint(ctx);
   if (stop) return stop;
   // Back from INQUISITION or BLOCKED with a contract already settled: only the intake gate remains.
-  if (ctx.contract) return accept(ctx, ctx.contract, null);
+  const mode = ctx.snapshot.config.ambiguity.plan_approval;
+  const revision = mode && mode !== 'never' ? pendingPlanRevision(ctx.db, ctx.run.id) : null;
+  if (ctx.contract && !revision) return accept(ctx, ctx.contract, null);
   const issue = readIssueGoal(ctx.runDir);
 
-  const route = routeFor(ctx, 'plan', 'routine-code', { difficulty: 'medium', attempt: 1, repeatedFingerprints: 0 });
+  const purpose = revision ? `plan-revise-${revision.id}` : 'plan';
+  const route = routeFor(ctx, purpose, 'routine-code', { difficulty: 'medium', attempt: 1, repeatedFingerprints: 0 });
   const named = [ctx.run.goal, issue?.spec, issue?.hints].filter((t): t is string => typeof t === 'string').join('\n');
   const slice = ctx.run.baseRevision ? await goalSlice(ctx.run.repoRoot, ctx.run.baseRevision, named, ctx.snapshot.config) : null;
   const findings = await simplifyFindings(ctx, issue);
   const got = await obtain<PlannerOutput>(ctx, {
-    base: 'plan',
+    base: purpose,
     maxAttempts: MAX_REGENERATIONS,
     what: 'the planner',
     request: (purpose) => ({
@@ -54,7 +59,7 @@ export async function contractingStep(ctx: RunContext): Promise<StepResult> {
       effort: route.effort,
       cwd: worktreeOf(ctx),
       readOnly: true,
-      prompt: (workerId) => plannerPrompt(ctx, workerId, slice, findings),
+      prompt: (workerId) => plannerPrompt(ctx, workerId, slice, findings, revision?.answer?.slice(7)),
     }),
     accept: (r) => {
       const out = validateModelOutput('planner', r.structured);
@@ -68,7 +73,13 @@ export async function contractingStep(ctx: RunContext): Promise<StepResult> {
   // A run started from an issue keeps one criterion per acceptance scenario, worded by the issue: the planner's
   // criteria are brought in line before anything is stored, so the plan, the contract and the reports agree.
   const plan = issue ? alignPlanToIssue(got.value, issue) : got.value;
-  atomicWriteJson(join(ctx.runDir, PLANNER_FILE), { worker_id: got.worker.id, output: plan });
+  if (!revision) atomicWriteJson(join(ctx.runDir, PLANNER_FILE), { worker_id: got.worker.id, output: plan });
+  if (revision) {
+    for (const file of plan.expected_changed_files) {
+      const decision = authorize(ctx.snapshot, { kind: 'edit', path: file.path }, { worktreeRoot: worktreeOf(ctx) });
+      if (!decision.allowed) return finishRun(ctx, 'BLOCKED', `Plan revision refused for ${file.path}: ${decision.reason} (${decision.rule}).`, { cause: 'scope' });
+    }
+  }
 
   let drafted: ReturnType<typeof draftContract>;
   try {
@@ -79,18 +90,24 @@ export async function contractingStep(ctx: RunContext): Promise<StepResult> {
     const scope = err.details?.scope;
     return finishRun(ctx, 'BLOCKED', `intake gate rejected the planner's contract: ${err.message}`, { outcome: { problems: err.details ?? null, ...(scope ? { scope } : {}) } });
   }
+  if (revision && ctx.contract) {
+    drafted.contract.delivery = ctx.contract.delivery;
+    const exceptions = ctx.contract.baseline_exceptions?.filter(e => drafted.contract.required_check_ids.includes(e.check_id));
+    if (exceptions?.length) drafted.contract.baseline_exceptions = exceptions;
+  }
+  if (revision) atomicWriteJson(join(ctx.runDir, PLANNER_FILE), { worker_id: got.worker.id, output: plan });
   for (const a of drafted.adjustments) {
     decide(ctx, { id: `dec-${ctx.run.id}-draft-${hashObject(a).slice(7, 23)}`, kind: `contract.${a.kind}`, summary: `${a.subject}: ${a.reason}`, data: a });
   }
   // Reversible questions are settled by the planner's recommendation and recorded; material ones are not guessed.
   for (const [i, d] of plan.unresolved_decisions.entries()) {
     if (d.material) continue;
-    decide(ctx, { id: `dec-${ctx.run.id}-plan-choice-${i + 1}`, kind: 'inquisition.resolve', summary: `reversible choice: ${d.question} -> ${d.recommendation ?? d.options[0] ?? 'convention'}`, data: { question: d.question, options: d.options, choice: d.recommendation ?? d.options[0] ?? null, basis: 'planner recommendation; reversible' } });
+    decide(ctx, { id: `dec-${ctx.run.id}-plan-choice-${i + 1}${revision ? `-${revision.id}` : ''}`, kind: 'inquisition.resolve', summary: `reversible choice: ${d.question} -> ${d.recommendation ?? d.options[0] ?? 'convention'}`, data: { question: d.question, options: d.options, choice: d.recommendation ?? d.options[0] ?? null, basis: 'planner recommendation; reversible' } });
   }
-  return accept(ctx, drafted.contract, plan);
+  return accept(ctx, drafted.contract, plan, revision?.id);
 }
 
-async function accept(ctx: RunContext, contract: GoalContract, plan: PlannerOutput | null): Promise<StepResult> {
+async function accept(ctx: RunContext, contract: GoalContract, plan: PlannerOutput | null, revisionId?: string): Promise<StepResult> {
   const intake = intakeGate({ run: ctx.run, snapshot: ctx.snapshot, contract });
   recordGate(ctx, intake);
   if (!intake.passed) return finishRun(ctx, 'BLOCKED', `intake gate rejected the contract: ${intake.reasons.join('; ')}`, { outcome: { gate: intake } });
@@ -104,6 +121,7 @@ async function accept(ctx: RunContext, contract: GoalContract, plan: PlannerOutp
   settleExpectedFlips(ctx, contract);
   const patch = { contractJson: JSON.stringify(contract), contractHash: hashObject(contract) };
 
+  const revisionData = revisionId ? { plan_revision: revisionId } : {};
   const material = (plan?.unresolved_decisions ?? []).filter((d) => d.material);
   const open = contract.assumptions.filter((a) => a.status === 'needs-decision');
   if (material.length > 0 || (plan !== null && open.length > 0)) {
@@ -117,9 +135,9 @@ async function accept(ctx: RunContext, contract: GoalContract, plan: PlannerOutp
       subjects,
       key: `contracting:${hashObject(material.map((d) => d.question)).slice(7, 23)}`,
     };
-    return move(ctx, 'INQUISITION', trigger.summary, { patch, data: { trigger } });
+    return move(ctx, 'INQUISITION', trigger.summary, { patch, data: { ...revisionData, trigger } });
   }
-  return move(ctx, 'PLANNING', `contract accepted: ${contract.acceptance_criteria.length} criteria, checks ${contract.required_check_ids.join(', ') || 'none'}`, { patch });
+  return move(ctx, 'PLANNING', `contract accepted: ${contract.acceptance_criteria.length} criteria, checks ${contract.required_check_ids.join(', ') || 'none'}`, { patch, data: revisionData });
 }
 
 function worktreeOf(ctx: RunContext): string {
@@ -142,7 +160,7 @@ async function simplifyFindings(ctx: RunContext, issue: IssueGoal | null): Promi
 
 const SIMPLIFY_FINDINGS_LIMIT = 10;
 
-function plannerPrompt(ctx: RunContext, workerId: string, slice: string | null, findings: string | null): string {
+function plannerPrompt(ctx: RunContext, workerId: string, slice: string | null, findings: string | null, revision?: string): string {
   const issue = readIssueGoal(ctx.runDir);
   const checks = Object.values(ctx.snapshot.config.checks).map((c) => `${c.id}${c.mandatory ? ' (mandatory)' : ''}`);
   // P18 for a missing target rests on the contract naming the check (steps/baseline-questions.ts): the planner is told
@@ -169,6 +187,7 @@ function plannerPrompt(ctx: RunContext, workerId: string, slice: string | null, 
     '',
     // An issue's text is never written into the task: it follows as marked, untrusted blocks.
     ...(issue ? issuePlannerTask(issue) : [`Goal (from the user): ${ctx.run.goal}`]),
+    ...(revision ? ['The owner requested a revision to the previous contract. Keep all work within the frozen policy.', revision] : []),
   ].join('\n');
   const blocks = [
     ...(issue ? issuePromptBlocks(issue) : []),
@@ -178,7 +197,7 @@ function plannerPrompt(ctx: RunContext, workerId: string, slice: string | null, 
   return renderWorkerPrompt({
     role: 'planner',
     task,
-    contract: null,
+    contract: revision ? ctx.contract : null,
     policySummary: policySummary(ctx, { readOnly: true }),
     repoInstructions: repoInstructions(ctx),
     candidate: { revision: ctx.run.baseRevision, treeHash: ctx.run.baseTree, base: ctx.run.baseRevision },

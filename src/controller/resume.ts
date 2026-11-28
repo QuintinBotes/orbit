@@ -4,6 +4,7 @@
  * no material question open.
  */
 import type { Clock } from '../core/clock.ts';
+import { pendingPlanRevision } from '../inquisition/plan-approval.ts';
 import { listQuestions } from '../inquisition/store.ts';
 import type { OrbitDb } from '../storage/db.ts';
 import { appendEvent } from '../storage/events.ts';
@@ -15,6 +16,7 @@ export function resumeTarget(db: OrbitDb, run: RunRecord): RunState {
   // A block that asked about fail-before evidence (ADR 0014) is answered by judging the candidate again, wherever it was
   // asked (DIAGNOSING asks when the repair attempts run out).
   if (failBeforeBlock(run) && db.get('SELECT 1 AS x FROM candidates WHERE run_id = ? LIMIT 1', run.id)) return 'VERIFYING';
+  if (run.resumeState === 'PLANNING' && pendingPlanRevision(db, run.id)) return 'CONTRACTING';
   const prior = run.resumeState;
   if (prior && canTransition('BLOCKED', prior)) {
     // Review and delivery act only on live evidence; a decision that changed the contract while the run was blocked

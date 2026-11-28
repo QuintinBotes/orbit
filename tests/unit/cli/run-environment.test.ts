@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { stringify } from 'yaml';
 import { defaultCheck, defaultConfig } from '../../../src/policy/config.ts';
 import type { OrbitConfig } from '../../../src/policy/types.ts';
+import { verifySnapshot } from '../../../src/policy/snapshot.ts';
 import { getRun } from '../../../src/controller/run-store.ts';
 import { makeLab, type Lab } from './lab.ts';
 
@@ -84,4 +85,16 @@ describe('orbit run --environment', () => {
     const repair = await l.cli(['repair', '--help']);
     expect(repair.out).not.toMatch(/--environment/);
   });
+});
+
+it('freezes --approve-plan for this run without changing the repository policy', async () => {
+  const l = makeLab();
+  labs.push(l);
+  const policy = releasePolicy(l);
+  for (const enabled of [true, false]) {
+    const result = await l.cli(['run', '--goal', `Plan approval ${enabled}`, '--detach', '--json', '--policy', policy, ...(enabled ? ['--approve-plan'] : [])]);
+    expect(result.code, result.err).toBe(0);
+    const run = getRun(l.db(), JSON.parse(result.out).run_id);
+    expect(verifySnapshot(run.policyPath, run.policyHash).config.ambiguity.plan_approval).toBe(enabled ? 'always' : 'never');
+  }
 });

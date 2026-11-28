@@ -142,6 +142,13 @@ A foreground run exits with a code that names the state it ended in: 0
 `SUCCEEDED`, 10 `BLOCKED`, 11 `EXHAUSTED`, 12 `IMPOSSIBLE`, 13 `CANCELLED`, 20
 paused. `orbit help exit-codes` prints the whole table.
 
+## Reviewing a plan before implementation
+
+Start a run with `orbit run --goal "…" --approve-plan`. When planning finishes, use `orbit questions <run-id>` to read the criteria and their tests, expected file changes, non-goals, assumptions, difficulty and admitted budget. A queued run subject to this policy also waits for its owner. Time spent blocked is excluded from the wall-time budget.
+
+Use `orbit decide <run-id> <question-id> approve` to release the plan, `revise "your instruction"` to request a new draft, or `reject` to cancel. Each revision goes through the planner and the frozen scope and intake checks. After three revisions the choices are approve and reject. Where remote answers are enabled, an authorized collaborator can use `/orbit answer <question-id> approve`. A running service continues an approved run. Use `orbit resume <run-id> --foreground` to drive it from a terminal.
+
+
 ## Installing the service
 
 ```bash

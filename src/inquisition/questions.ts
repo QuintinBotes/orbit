@@ -1,5 +1,6 @@
 import type { OrbitDb } from '../storage/db.ts';
 import type { Clock } from '../core/clock.ts';
+import { isPlanQuestion, planAnswer } from './plan-approval.ts';
 import { OrbitError } from '../core/errors.ts';
 import { redact } from '../core/redact.ts';
 import { storeDecision, syncDecisionsMirror, type DecisionRecord } from '../storage/decisions.ts';
@@ -377,7 +378,7 @@ export function answerQuestion(db: OrbitDb, runDir: string, id: string, answer: 
   const existing = getQuestion(db, id);
   // A person may name the option by its label (the schema uses letters) or repeat its description.
   const matched = existing.options.find((o) => norm(o.label) === norm(text)) ?? existing.options.find((o) => norm(o.description) === norm(text)) ?? null;
-  const stored = matched ? matched.label : text;
+  const stored = isPlanQuestion(existing) ? planAnswer(existing, matched?.label ?? text) : (matched?.label ?? text);
   const { question, decision } = db.tx(() => {
     if (!matched && listQuestions(db, existing.runId).some((q) => q.status === 'deferred' && q.when?.parent_id === id)) {
       throw new OrbitError('SCHEMA_INVALID', `answer ${id} with one of its options (${existing.options.map((o) => o.label).join(', ')}) so Orbit can determine which follow-up applies`);

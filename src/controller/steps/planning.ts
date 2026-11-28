@@ -12,6 +12,7 @@ import { isOrbitError, type OrbitError } from '../../core/errors.ts';
 import { readJsonIfExists } from '../../core/fsx.ts';
 import { BASELINE_FILE, type BaselineReport } from '../../evidence/baseline.ts';
 import { applyBaselineExceptionAnswers } from '../../inquisition/baseline-exception.ts';
+import { isPlanQuestion, planQuestions } from '../../inquisition/plan-approval.ts';
 import { listQuestions } from '../../inquisition/store.ts';
 import { classifyDifficulty } from '../../scheduling/difficulty.ts';
 import { BudgetLedger } from '../../scheduling/budget.ts';
@@ -23,6 +24,7 @@ import { accountWorkerTurns, chargeUsageRows, recordStoredUsage, routeFor, store
 import { listWorkers } from '../../storage/workers.ts';
 import { assertContract, decide, move, note, safePoint, type StepResult } from './common.ts';
 import { amendBaseline } from './baseline-amendment.ts';
+import { holdForPlan } from './plan-approval.ts';
 import { storedPlan } from './contracting.ts';
 
 const SECURITY_WORDS = /\b(secur\w*|auth\w*|permission\w*|privacy|secret\w*|credential\w*|token\w*|tenant\w*|injection|billing|payment\w*)\b/i;
@@ -41,9 +43,13 @@ export async function planningStep(ctx: RunContext): Promise<StepResult> {
   const plan = storedPlan(ctx);
   const baseline = readJsonIfExists<BaselineReport>(join(ctx.runDir, BASELINE_FILE));
 
+  const revision = ctx.snapshot.config.ambiguity.plan_approval && ctx.snapshot.config.ambiguity.plan_approval !== 'never'
+    ? planQuestions(ctx.db, ctx.run.id).filter(q => q.answer?.startsWith('revise ')).length : 0;
+  const suffix = revision ? `-revision-${revision}` : '';
+
   if (plan) {
     decide(ctx, {
-      id: `dec-${ctx.run.id}-proof-map`,
+      id: `dec-${ctx.run.id}-proof-map${suffix}`,
       kind: 'planning.proof-map',
       summary: `criterion-to-proof mapping for ${contract.acceptance_criteria.length} criteria`,
       data: {
@@ -59,7 +65,7 @@ export async function planningStep(ctx: RunContext): Promise<StepResult> {
     const omitted = contract.practices.filter((p) => !p.applicable);
     const selected = contract.practices.length - omitted.length;
     decide(ctx, {
-      id: `dec-${ctx.run.id}-practices`,
+      id: `dec-${ctx.run.id}-practices${suffix}`,
       kind: 'planning.practices',
       summary: `engineering practices: ${selected} selected${omitted.length > 0 ? `, ${omitted.length} omitted with a reason (${omitted.map((p) => p.practice).join(', ')})` : ''}`,
       data: { practices: contract.practices },
@@ -73,19 +79,21 @@ export async function planningStep(ctx: RunContext): Promise<StepResult> {
   const assessment = classifyDifficulty({
     contract,
     baseline: { failingChecks: baseline?.failures.map((f) => f.checkId) ?? [] },
-    openQuestions: listQuestions(ctx.db, ctx.run.id, { status: 'open' }).length,
+    openQuestions: listQuestions(ctx.db, ctx.run.id, { status: 'open' }).filter(q => !isPlanQuestion(q)).length,
     uiRequired: contract.acceptance_criteria.some((c) => c.ui === true),
     securitySensitive: SECURITY_WORDS.test([contract.objective, ...(plan?.risks.map((r) => r.risk) ?? [])].join(' ')),
     repoFamiliarity: 'medium',
     testAvailability: contract.required_check_ids.length === 0 ? 'none' : mandatory.every((c) => (c.check_ids ?? []).length > 0) ? 'good' : 'partial',
     coupling,
   });
-  decide(ctx, { id: `dec-${ctx.run.id}-difficulty`, kind: 'planning.difficulty', summary: `difficulty ${assessment.class} (score ${assessment.score}/${assessment.max_score}): ${assessment.reasons.join('; ')}`.slice(0, 1000), data: assessment });
+  decide(ctx, { id: `dec-${ctx.run.id}-difficulty${suffix}`, kind: 'planning.difficulty', summary: `difficulty ${assessment.class} (score ${assessment.score}/${assessment.max_score}): ${assessment.reasons.join('; ')}`.slice(0, 1000), data: assessment });
 
   // Idempotent: a restarted controller keeps the counters it finds, provided the caps still match the snapshot.
   ctx.ledger = new BudgetLedger(ctx.db, ctx.clock).init(ctx.run.id, ctx.snapshot, assessment);
   prechargeUsage(ctx);
 
+  const hold = await holdForPlan(ctx, contract, plan, assessment.class);
+  if (hold) return hold;
   routeFor(ctx, 'implement:1', 'routine-code', { difficulty: assessment.class, attempt: 1, repeatedFingerprints: 0, coupled: coupling === 'high' });
   return move(ctx, 'IMPLEMENTING', `planned: difficulty ${assessment.class}`, { patch: { difficulty: assessment.class, difficultyJson: JSON.stringify(assessment) } });
 }

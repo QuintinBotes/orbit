@@ -141,6 +141,7 @@ export function defaultConfig(mode: RunMode = DEFAULT_MODE): OrbitConfig {
     },
     network: { allowed_hosts: ['github.com', 'api.github.com', 'registry.npmjs.org'] },
     ambiguity: {
+      plan_approval: 'never',
       resolve_reversible_choices: true,
       require_evidence_for_behavior_changes: true,
       block_security_or_data_semantics: true,

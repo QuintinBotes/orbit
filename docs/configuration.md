@@ -290,10 +290,13 @@ and not applied.
 
 ```yaml
 ambiguity:
+  plan_approval: never
   resolve_reversible_choices: true
   require_evidence_for_behavior_changes: true
   block_security_or_data_semantics: true
 ```
+
+With `plan_approval: always`, Orbit waits for an owner decision after planning and before the first implementation attempt. `complex` enables the gate for plans assessed as complex. The default is `never`. Pass `orbit run --approve-plan` to require approval for one run. Queued runs use the repository setting.
 
 ## scheduler
 

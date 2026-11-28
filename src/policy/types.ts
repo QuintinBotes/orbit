@@ -290,6 +290,7 @@ export interface OrbitConfig {
   };
   network: { allowed_hosts: string[] };
   ambiguity: {
+    plan_approval?: 'never' | 'always' | 'complex';
     resolve_reversible_choices: boolean;
     require_evidence_for_behavior_changes: boolean;
     block_security_or_data_semantics: boolean;

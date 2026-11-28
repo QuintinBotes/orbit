@@ -27,12 +27,13 @@ export const RUN_OPTIONS: OptionSpec = {
   mode: { type: 'string', description: 'supervised, autonomous, autonomous-delivery or release; validated exactly as if the policy file said it', valueName: 'mode' },
   policy: { type: 'string', description: 'policy file (default: .orbit/config.yaml)', valueName: 'path' },
   environment: { type: 'string', description: 'release mode: deploy only to this environment of the release profile (refused when it is not defined or not allowed for the branch); default: every environment the branch is allowed for', valueName: 'name' },
+  'approve-plan': { type: 'boolean', description: 'wait for the owner to approve the plan before implementation' },
   'fail-before': { type: 'string', description: 'off, advisory or required: raise verification.fail_before for this run (whether new tests must fail on the base revision); refused when lower than the policy', valueName: 'mode' },
   foreground: { type: 'boolean', description: 'drive the run in this terminal (the default when no service is running); Ctrl-C pauses it' },
   detach: { type: 'boolean', description: 'create the run and leave it to the service' },
 };
 
-export const RUN_USAGE = 'orbit run (--goal "<goal>" | --issue <number|url>) [--mode <mode>] [--environment <name>] [--fail-before <mode>] [--policy <path>] [--foreground | --detach]';
+export const RUN_USAGE = 'orbit run (--goal "<goal>" | --issue <number|url>) [--mode <mode>] [--environment <name>] [--fail-before <mode>] [--approve-plan] [--policy <path>] [--foreground | --detach]';
 
 export async function runCommand(args: Args, ctx: CliContext): Promise<number> {
   const usage = RUN_USAGE;
@@ -58,6 +59,7 @@ export async function runCommand(args: Args, ctx: CliContext): Promise<number> {
   const policy = args.str('policy');
   // Every problem in the policy is reported at once, before any state exists.
   let config: OrbitConfig = loadCommandPolicy(repo, ctx.cwd, policy, mode ? { mode } : {});
+  if (args.bool('approve-plan')) config = { ...config, ambiguity: { ...config.ambiguity, plan_approval: 'always' } };
   // The fail-before mode is frozen with the policy: the flag may raise it for this run, never lower it (ADR 0014).
   const failBefore = args.oneOf('fail-before', FAIL_BEFORE_MODES);
   if (failBefore !== undefined) {
