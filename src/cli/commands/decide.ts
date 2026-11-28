@@ -6,9 +6,11 @@ import { isTerminal } from '../../controller/states.ts';
 import { getRun, listRuns, transition, type RunRecord } from '../../controller/run-store.ts';
 import { loadRunContext } from '../../controller/context.ts';
 import { resumeTarget } from '../../controller/resume.ts';
-import { holdForSpend } from '../../controller/steps/common.ts';
+import { planningStep } from '../../controller/steps/planning.ts';
+import { finishRun, holdForSpend } from '../../controller/steps/common.ts';
 import { applySpendAnswer, currentSpend, spendRequests, SPEND_APPROVE, SPEND_REFUSE, type SpendRequest } from '../../controller/spend-request.ts';
 import { cliLeaseDeps } from './control.ts';
+import { isPlanQuestion } from '../../inquisition/plan-approval.ts';
 import { declinesLedger } from '../../controller/undecided-ledger.ts';
 import { stateDbPath } from '../../controller/start.ts';
 import { amendmentIdOfQuestion, answerQuestion, applyAmendmentAnswers, listQuestions, openQuestions, type AmendmentAnswerOutcome, type QuestionRecord } from '../../inquisition/index.ts';
@@ -94,6 +96,7 @@ export async function decideCommand(args: Args, ctx: CliContext): Promise<number
     const runDir = dirname(run.policyPath);
     const spend = spendRequests(db, run.id).find((r) => r.question_id === q.id);
     if (spend) return decideSpend(args, ctx, { db, repo, run, request: spend, answer, by });
+    if (isPlanQuestion(q)) return decidePlan(args, ctx, db, repo, run, q, answer, by);
     const result = answerQuestion(db, runDir, q.id, answer, by, ctx.clock);
     // The answer to a contract amendment's approval question is applied to the run's contract now, while the person
     // is answering; a failure here is retried by the controller at its next safe point.
@@ -122,6 +125,39 @@ export async function decideCommand(args: Args, ctx: CliContext): Promise<number
     else line(ctx.io, 'A controller picks the answer up at the run\'s next inquiry; nothing else is needed.');
     return EXIT.OK;
   });
+}
+
+async function decidePlan(args: Args, ctx: CliContext, db: OrbitDb, repo: string, run: RunRecord, q: QuestionRecord, answer: string, by: string): Promise<number> {
+  const waiting = (current: RunRecord): boolean => current.state === 'BLOCKED' && JSON.parse(current.outcomeJson ?? '{}').plan_question === q.id;
+  const record = () => answerQuestion(db, dirname(run.policyPath), q.id, answer, by, ctx.clock);
+  // Taking the lease before recording a release prevents a concurrent controller from stranding an answered block.
+  const result = waiting(run) ? await withCliLease(ctx, db, run.id, async ownerId => {
+    const rc = loadRunContext(cliLeaseDeps(ctx, repo, db, ownerId), run.id, new AbortController().signal);
+    const saved = record();
+    if (!waiting(rc.run)) return saved;
+    if (saved.question.answer === 'reject') {
+      await finishRun(rc, 'CANCELLED', 'The owner rejected the plan before implementation.');
+      return saved;
+    }
+    if (openQuestions(db, run.id).some(other => other.material)) return saved;
+    const to = resumeTarget(db, rc.run);
+    db.tx(() => {
+      transition(db, { runId: run.id, to, ownerId, expectedFrom: 'BLOCKED', actor: by, reason: 'owner answered the plan approval question' }, ctx.clock);
+      appendEvent(db, run.id, 'run.resumed', by, { from: 'BLOCKED', to, by: 'plan-answer' }, ctx.clock.now());
+    });
+    if (to === 'PLANNING' && saved.question.answer === 'approve') {
+      rc.refresh();
+      await planningStep(rc);
+    }
+    return saved;
+  }) : record();
+  const state = getRun(db, run.id).state;
+  if (args.bool('json')) json(ctx.io, { run_id: run.id, question_id: q.id, decision_id: result.decision.id, answer: result.question.answer, run_state: state });
+  else {
+    line(ctx.io, `Recorded the plan decision. Run ${run.id} is ${state}.`);
+    if (!isTerminal(state)) line(ctx.io, `A running service continues it. To drive it here: ${continueCommand(db, run.id, ctx.clock.now())}`);
+  }
+  return EXIT.OK;
 }
 
 /**
@@ -202,7 +238,7 @@ export async function questionsCommand(args: Args, ctx: CliContext): Promise<num
     }
     for (const q of qs) {
       line(ctx.io, `${q.id}  [${q.status}]${q.material ? ' [material]' : ''}  ${oneLine(q.question, 300)}`);
-      if (q.evidence.length > 0) line(ctx.io, `  evidence: ${q.evidence.map((e) => oneLine(e, 160)).join(' | ')}`);
+      if (q.evidence.length > 0) line(ctx.io, `  evidence: ${q.evidence.map((e) => isPlanQuestion(q) ? e : oneLine(e, 160)).join(' | ')}`);
       for (const o of q.options) line(ctx.io, `  ${o.label}) ${oneLine(o.description, 200)}${o.consequences ? ` (consequences: ${oneLine(o.consequences, 200)})` : ''}`);
       if (q.recommendation) line(ctx.io, `  recommended: ${q.recommendation.option} (${oneLine(q.recommendation.reason, 200)})`);
       if (q.safeDefault?.exists) line(ctx.io, `  safe default: ${q.safeDefault.option ?? 'yes'} (${oneLine(q.safeDefault.reason, 200)})`);

@@ -120,6 +120,7 @@ network:
   allowed_hosts: [github.com, api.github.com, registry.npmjs.org]
 
 ambiguity:
+  plan_approval: never
   # Make reversible, low-risk choices and record them instead of stopping.
   resolve_reversible_choices: true
   # A behaviour change needs evidence (a test or a check) before it is accepted.

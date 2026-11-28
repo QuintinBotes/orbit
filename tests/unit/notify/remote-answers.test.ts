@@ -76,6 +76,20 @@ describe('remote answers: the permission boundary (ADR 0008)', () => {
     });
   }
 
+  it('accepts an owner plan approval only after GitHub confirms write permission', async () => {
+    const env = blockedRun();
+    const q = addQuestion(env, { id: `q-plan-${RUN}-0-abc`, options: ['approve', 'revise', 'reject'] });
+    const sys = fakeSystem();
+    sys.threads.setPermission('reader', 'read');
+    sys.threads.addComment(7, 'reader', `/orbit answer ${q.id} approve`);
+    expect((await poll(env, sys)).accepted).toEqual([]);
+    expect(getQuestion(env.db, q.id).status).toBe('open');
+    sys.threads.setPermission('owner', 'write');
+    sys.threads.addComment(7, 'owner', `/orbit answer ${q.id} approve`);
+    expect((await poll(env, sys)).accepted).toHaveLength(1);
+    expect(getQuestion(env.db, q.id)).toMatchObject({ answer: 'approve', answeredBy: 'github:owner' });
+  });
+
   for (const role of ['read', 'triage', 'none', 'custom role', 'unknown']) {
     it(`a ${role} answer is ignored and recorded`, async () => {
       const env = blockedRun();

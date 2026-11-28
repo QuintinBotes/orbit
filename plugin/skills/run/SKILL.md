@@ -1,7 +1,7 @@
 ---
 name: run
 description: Start an Orbit run for a goal, driven by the background service or by this session in the background. Invoke as /orbit:run. A person starts it; an agent may prepare the goal and suggest the command.
-argument-hint: "<goal> [--mode supervised|autonomous|autonomous-delivery|release]"
+argument-hint: "<goal> [--mode supervised|autonomous|autonomous-delivery|release] [--approve-plan]"
 disable-model-invocation: true
 ---
 # /orbit:run
@@ -19,7 +19,7 @@ command line. The goal reaches Orbit on stdin, as shown under "Submitting".
 
 Read the arguments as a goal, plus at most one `--mode <mode>` whose value is
 exactly one of `supervised`, `autonomous`, `autonomous-delivery` or `release`.
-Anything else in the arguments belongs to the goal text.
+Recognize the standalone flag `--approve-plan` when the person wants to review the plan before implementation. All remaining words belong to the goal text.
 
 If the goal is empty or vague (no observable outcome, no acceptance signal),
 help shape it before submitting:
@@ -55,7 +55,7 @@ ORBIT_GOAL
 
 Without the service, the same command with `--foreground` in place of
 `--detach`, run in the background as described above. Add `--mode <mode>`
-after `--goal -` only with one of the four values listed above. If a line of
+after `--goal -` only with one of the four values listed above. Pass the literal flag `--approve-plan` when requested. Orbit then shows the criteria, tests, files and budget in `orbit questions <run-id>`. The owner can approve the plan, request up to three revisions, or reject it. If a line of
 the goal text is exactly `ORBIT_GOAL`, use another delimiter made of capital
 letters and underscores that does not occur in the text, quoted the same way.
 

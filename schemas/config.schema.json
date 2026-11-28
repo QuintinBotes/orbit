@@ -154,6 +154,7 @@
       "additionalProperties": false,
       "required": ["resolve_reversible_choices", "require_evidence_for_behavior_changes", "block_security_or_data_semantics"],
       "properties": {
+        "plan_approval": { "enum": ["never", "complex", "always"] },
         "resolve_reversible_choices": { "type": "boolean" },
         "require_evidence_for_behavior_changes": { "type": "boolean" },
         "block_security_or_data_semantics": { "type": "boolean" }
