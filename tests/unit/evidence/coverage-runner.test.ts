@@ -411,8 +411,7 @@ describe('checks that change the checkout', () => {
       [nodeCheck('rewrite', 'const fs=require("fs");for(const f of fs.readdirSync("src")) fs.writeFileSync("src/"+f,"changed\\n")'), nodeCheck('next', '')],
       { files: { 'README.md': 'acme\n', ...files } },
     );
-    const [first] = await run(e, ['rewrite']);
-    expect(first!.status).toBe('PASSED');
+    await expect(run(e, ['rewrite'])).rejects.toMatchObject({ code: 'STALE_EVIDENCE', details: { rewrittenBy: 'rewrite' } });
     await expect(run(e, ['next'])).rejects.toMatchObject({ code: 'STALE_EVIDENCE', message: expect.stringMatching(/tracked files changed: (src\/f\d\d\.txt, ){9}src\/f\d\d\.txt, and 3 more\); check next was not started/) });
   });
 });

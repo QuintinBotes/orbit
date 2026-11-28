@@ -148,15 +148,34 @@ export function namedPaths(map: RepoMap, text: string): string[] {
 
 const LIST_MAX = 12;
 
+function mapWords(text: string): Set<string> {
+  const separated = text.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return new Set(separated.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+}
+
+/** A distinct importer and a matching goal word each contribute one point. */
+function rankedFiles(map: RepoMap, goal: string): RepoMapFile[] {
+  const goalWords = mapWords(goal);
+  const incoming = new Map<string, number>();
+  for (const file of map.files) {
+    for (const path of new Set(file.imports)) incoming.set(path, (incoming.get(path) ?? 0) + 1);
+  }
+  const ranked = map.files.filter((file) => !file.test && !file.generated).map((file) => {
+    const overlap = [...mapWords(file.path)].filter((word) => goalWords.has(word)).length;
+    return { file, score: (incoming.get(file.path) ?? 0) + overlap };
+  });
+  ranked.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+  return ranked.map(({ file }) => file);
+}
+
 /**
  * The map's slice for a worker prompt (#175 FR-004): each named file, or each non-test file of a named directory, with
  * its imports and tests, cut to `tokens` (estimated as the knowledge block's are). Null when the repository has fewer
- * than `minFiles` files, where a map does not pay, or when the text names no tracked path.
+ * than `minFiles` files, where a map does not pay, or when no eligible file exists.
  */
 export function promptSlice(map: RepoMap, text: string, opts: { tokens: number; minFiles: number }): string | null {
   if (map.files.length < opts.minFiles) return null;
   const named = namedPaths(map, text);
-  if (named.length === 0) return null;
   const byPath = new Map(map.files.map((f) => [f.path, f]));
   const shown = new Set<RepoMapFile>();
   for (const n of named) {
@@ -164,18 +183,24 @@ export function promptSlice(map: RepoMap, text: string, opts: { tokens: number; 
     if (f) shown.add(f);
     else for (const g of map.files) if (!g.test && g.path.startsWith(`${n}/`)) shown.add(g);
   }
+  if (named.length === 0) for (const file of rankedFiles(map, text)) shown.add(file);
+  if (!shown.size) return null;
   const list = (xs: string[]) => (xs.length > LIST_MAX ? `${xs.slice(0, LIST_MAX).join(', ')} and ${xs.length - LIST_MAX} more` : xs.join(', '));
-  let out = `Repository map of tree ${map.tree.slice(0, 12)}: the files the goal names, with their imports and the tests linked to them. Search the checkout for anything else.\n`;
+  const description = named.length ? 'the files the goal names, with their imports and the tests linked to them' : 'files ranked by imports and goal words for navigation only';
+  let out = `Repository map of tree ${map.tree.slice(0, 12)}: ${description}. Search the checkout for anything else.\n`;
   let left = shown.size;
   for (const f of shown) {
     const block = `${f.path} (${f.size} bytes${f.generated ? ', generated' : ''}${f.test ? ', test' : ''})\n${f.imports.length ? `  imports: ${list(f.imports)}\n` : ''}${f.test ? '' : `  tests: ${f.tests.length ? list(f.tests) : 'none linked'}\n`}`;
     const more = `[${left - 1} more files not shown]\n`;
-    if (estimateTokens(out + block + (left > 1 ? more : '')) > opts.tokens) break;
+    if (estimateTokens(out + block + (left > 1 ? more : '')) > opts.tokens) {
+      if (named.length) break;
+      continue;
+    }
     out += block;
     left--;
   }
   if (left > 0) out += `[${left} more files not shown]\n`;
-  return out;
+  return estimateTokens(out) <= opts.tokens ? out : null;
 }
 
 /**

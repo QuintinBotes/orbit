@@ -7,6 +7,10 @@
  * The catalog is a data file (data/bench/live-goals.json) checked by parseLiveCatalog; a goal whose check does not fail
  * on its commit and pass on the accepted fix is invalid and left out of every count.
  */
+import { randomUUID } from 'node:crypto';
+import { compareVersions, parseClaudeVersion } from '../adapters/claude.ts';
+import { listWorkers } from '../storage/workers.ts';
+import { goalVerdict } from './claude-goal.ts';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +20,7 @@ import { stateDbPath } from '../controller/start.ts';
 import { listRuns } from '../controller/run-store.ts';
 import type { FailureClass } from '../controller/failure-class.ts';
 import { openDb } from '../storage/db.ts';
-import type { ScenarioRow } from './scorecard.ts';
+import type { ScenarioRow, TrialDetails } from './scorecard.ts';
 
 export const LIVE_CATALOG_SCHEMA_VERSION = 1;
 export const RUNS_PER_GOAL = 3;
@@ -82,6 +86,7 @@ export function parseLiveCatalog(text: string): LiveGoal[] {
 
 /** One session's outcome on one goal. */
 export interface LiveTrial {
+  details?: TrialDetails;
   end_state: string | null;
   failure_class: FailureClass | null;
   attempts: number;
@@ -100,6 +105,10 @@ export interface LiveExecutor {
   validate(goal: LiveGoal): Promise<string[]>;
   orbit(goal: LiveGoal, capUsd: number): Promise<LiveTrial>;
   plain(goal: LiveGoal, capUsd: number): Promise<LiveTrial>;
+  nativeGoal?: {
+    checkSupport(): void;
+    run(goal: LiveGoal, capUsd: number): Promise<LiveTrial>;
+  };
 }
 
 export interface LiveTierOptions {
@@ -107,6 +116,7 @@ export interface LiveTierOptions {
   /** The most the whole tier may spend; every session gets an equal share as its own cap. */
   budgetUsd: number;
   baseline: boolean;
+  goalBaseline?: boolean;
   executor: LiveExecutor;
   onRow?: (row: ScenarioRow) => void;
 }
@@ -120,14 +130,14 @@ export function liveBudget(text: string | undefined): number {
 }
 
 /** Sessions a live run plans: three per goal, twice that with the baseline. */
-export function plannedSessions(goals: number, baseline: boolean): number {
-  return goals * RUNS_PER_GOAL * (baseline ? 2 : 1);
+export function plannedSessions(goals: number, baseline: boolean, goalBaseline = false): number {
+  return goals * RUNS_PER_GOAL * (1 + Number(baseline) + Number(goalBaseline));
 }
 
 const title = (g: LiveGoal): string => (g.goal.split('\n')[0] ?? '').slice(0, 120);
 
 function rowOf(g: LiveGoal, n: number, t: LiveTrial): ScenarioRow {
-  return { id: `${g.id}#${n}`, issue: g.issue, title: title(g), result: t.accepted ? 'pass' : 'fail', failure_class: t.failure_class, end_state: t.end_state, attempts: t.attempts, spend_usd: t.spend_usd, wall_ms: t.wall_ms, delivered: t.delivered, problems: [...t.problems] };
+  return { id: `${g.id}#${n}`, issue: g.issue, title: title(g), result: t.accepted ? 'pass' : 'fail', failure_class: t.failure_class, end_state: t.end_state, attempts: t.attempts, spend_usd: t.spend_usd, wall_ms: t.wall_ms, delivered: t.delivered, problems: [...t.problems], ...(t.details ? { details: t.details } : {}) };
 }
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -141,11 +151,17 @@ const crashed = (err: unknown, cap: number): LiveTrial => ({ end_state: null, fa
 const skipped = (g: LiveGoal, id: string, why: string): ScenarioRow => ({ id, issue: g.issue, title: title(g), result: 'invalid', failure_class: null, end_state: null, attempts: 0, spend_usd: 0, wall_ms: null, delivered: false, problems: [why] });
 
 /** Every goal, three times by Orbit and (with the baseline) three times by a plain session; every result is kept. */
-export async function runLiveTier(o: LiveTierOptions): Promise<{ rows: ScenarioRow[]; baseline: ScenarioRow[] | null }> {
-  const cap = o.budgetUsd / plannedSessions(o.goals.length, o.baseline);
+export async function runLiveTier(o: LiveTierOptions): Promise<{ rows: ScenarioRow[]; baseline: ScenarioRow[] | null; native: ScenarioRow[] | null }> {
+  const native = o.goalBaseline ? o.executor.nativeGoal : undefined;
+  if (o.goalBaseline && !native) throw new Error('this executor does not support the native Claude goal comparator');
+  native?.checkSupport();
+  if (native && o.goals.some((g) => [...g.goal].length > 4000)) throw new Error('a native Claude goal is limited to 4000 characters');
+  const cap = Math.floor(o.budgetUsd / plannedSessions(o.goals.length, o.baseline, o.goalBaseline) * 10000) / 10000;
+  if (cap <= 0) throw new Error('the budget is too small for a positive per-session cap');
   let spent = 0;
   const rows: ScenarioRow[] = [];
   const plain: ScenarioRow[] = [];
+  const nativeRows: ScenarioRow[] = [];
   const session = async (g: LiveGoal, n: number, run: (g: LiveGoal, cap: number) => Promise<LiveTrial>, into: ScenarioRow[]): Promise<void> => {
     // Each session is held to its cap, so this only trips when sessions overran theirs.
     const row = spent + cap > o.budgetUsd + 1e-9 ? skipped(g, `${g.id}#${n}`, `not run: $${(o.budgetUsd - spent).toFixed(4)} of the budget is left, less than one session's cap of $${cap.toFixed(4)}`) : rowOf(g, n, await run(g, cap).catch((err: unknown) => crashed(err, cap)));
@@ -158,6 +174,7 @@ export async function runLiveTier(o: LiveTierOptions): Promise<{ rows: ScenarioR
     if (invalid.length > 0) {
       const row = { ...skipped(g, g.id, ''), problems: invalid };
       rows.push(row);
+      if (native) nativeRows.push({ ...row, problems: [...invalid] });
       if (o.baseline) plain.push({ ...row, problems: [...invalid] });
       o.onRow?.(row);
       continue;
@@ -165,9 +182,10 @@ export async function runLiveTier(o: LiveTierOptions): Promise<{ rows: ScenarioR
     for (let n = 1; n <= RUNS_PER_GOAL; n++) {
       await session(g, n, (x, c) => o.executor.orbit(x, c), rows);
       if (o.baseline) await session(g, n, (x, c) => o.executor.plain(x, c), plain);
+      if (native) await session(g, n, native.run, nativeRows);
     }
   }
-  return { rows, baseline: o.baseline ? plain : null };
+  return { rows, baseline: o.baseline ? plain : null, native: native ? nativeRows : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -190,10 +208,15 @@ function must(cmd: readonly string[], cwd: string, env: NodeJS.ProcessEnv = proc
 function cloneAt(url: string, g: LiveGoal, rev: string): string {
   const base = mkdtempSync(join(tmpdir(), `orbit-bench-live-${g.id}-`));
   const repo = join(base, 'repo');
-  must(['git', 'init', '--quiet', repo], base);
-  must(['git', 'fetch', '--quiet', url, rev], repo);
-  must(['git', 'checkout', '--quiet', '-B', 'orbit-bench', rev], repo);
-  return repo;
+  try {
+    must(['git', 'init', '--quiet', repo], base);
+    must(['git', 'fetch', '--quiet', url, rev], repo);
+    must(['git', 'checkout', '--quiet', '-B', 'orbit-bench', rev], repo);
+    return repo;
+  } catch (err) {
+    cleanup(repo);
+    throw err;
+  }
 }
 
 const cleanup = (repo: string): void => {
@@ -239,21 +262,57 @@ export function localExecutor(opts: { orbitCommand?: readonly string[]; remote?:
       return { passed: false, out: `could not grade: ${messageOf(err)}` };
     }
   };
+  let claudeVersion: string | null | undefined;
+  const version = (): string | null => {
+    if (claudeVersion === undefined) {
+      const check = sh(['claude', '--version'], tmpdir(), process.env, 10000);
+      claudeVersion = check.status === 0 ? parseClaudeVersion(check.stdout) : null;
+    }
+    return claudeVersion;
+  };
+  const runClaude = async (g: LiveGoal, cap: number, native: boolean): Promise<LiveTrial> => {
+    const repo = clone(g, g.commit);
+    try {
+      const t0 = Date.now();
+      const sessionId = randomUUID();
+      const r = sh(['claude', '-p', native ? '/goal ' + g.goal : g.goal, ...(native ? ['--session-id', sessionId] : []), '--output-format', 'json', '--max-budget-usd', cap.toFixed(4), '--permission-mode', 'acceptEdits'], repo);
+      const wall = Date.now() - t0;
+      let result: { total_cost_usd?: unknown; subtype?: string; modelUsage?: Record<string, unknown> } = {};
+      try {
+        result = JSON.parse(r.stdout.trim()) ?? {};
+      } catch {
+        // An unreadable result still keeps the run.
+      }
+      // A spend the session did not report is unknown, not free: it is charged the session's cap, and the problem says so.
+      const reported = result.total_cost_usd;
+      const spend = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0 ? reported : cap;
+      const check = grade(g, repo);
+      const verdict = native ? await goalVerdict(repo, sessionId, g.goal) : null;
+      const details: TrialDetails = {
+        cli_version: version(), models: Object.keys(result.modelUsage ?? {}), claimed_complete: verdict?.met ?? null,
+        stop_reason: verdict?.reason ?? result.subtype ?? `exit ${r.status}`, measured_spend_usd: spend === reported ? spend : null,
+      };
+      return { details, end_state: r.status === 0 ? 'DONE' : 'FAILED', failure_class: null, attempts: 1, spend_usd: spend, wall_ms: wall, delivered: true, accepted: check.passed, problems: [...(native && verdict?.met === null ? ['the native goal evaluator verdict is unavailable'] : []), ...(spend === reported ? [] : [`the session reported no cost; it is charged its cap of $${cap.toFixed(4)}`]), ...(check.passed ? [] : [`held-out check failed: ${check.out}`])] };
+    } finally {
+      cleanup(repo);
+    }
+  };
   return {
     async validate(g) {
       const repo = clone(g, g.commit);
+      let reference: string | undefined;
       try {
-        fetchReference(g, repo);
-        // The check judges the goal only when it fails before the fix and passes with it; a setup that fails says nothing.
-        const before = heldOut(g, repo, repo);
+        // Each calibration gets a clean checkout, including its ignored caches and setup outputs.
+        reference = clone(g, g.reference);
+        const before = heldOut(g, repo, reference);
         if (before.passed) return [`the held-out check already passes on ${g.commit}, so it cannot tell a fix from none`];
         if (before.setupFailed) return [`the setup fails on ${g.commit}, so the check cannot tell a fix from none: ${before.out}`];
-        must(['git', 'checkout', '--quiet', '--force', g.reference], repo);
-        const fixed = heldOut(g, repo, repo);
+        const fixed = heldOut(g, reference, reference);
         return fixed.passed ? [] : [`the held-out check does not pass on the accepted fix ${g.reference}: ${fixed.out}`];
       } catch (err) {
         return [`could not check the goal: ${messageOf(err)}`];
       } finally {
+        if (reference) cleanup(reference);
         cleanup(repo);
       }
     },
@@ -284,7 +343,9 @@ export function localExecutor(opts: { orbitCommand?: readonly string[]; remote?:
           const delivered = typeof commit === 'string';
           const check = delivered ? grade(g, repo, commit) : null;
           const problems = check ? (check.passed ? [] : [`held-out check failed: ${check.out}`]) : [`${run.state}: ${run.state === 'SUCCEEDED' ? 'the outcome names no delivered commit' : (run.outcomeReason ?? '')}`.slice(0, 500)];
-          return { end_state: run.state, failure_class: run.failureClass, attempts: used('implementation_attempts'), spend_usd: used('cost_usd'), wall_ms: wall, delivered, accepted: check?.passed ?? false, problems };
+          const models = listWorkers(db, { runId: run.id }).map((w) => `${w.role}: ${w.provider}/${w.model ?? 'default'}`);
+          const details: TrialDetails = { cli_version: version(), models: [...new Set(models)].sort(), claimed_complete: delivered, stop_reason: run.outcomeReason ?? run.state, measured_spend_usd: used('cost_usd') };
+          return { details, end_state: run.state, failure_class: run.failureClass, attempts: used('implementation_attempts'), spend_usd: used('cost_usd'), wall_ms: wall, delivered, accepted: check?.passed ?? false, problems };
         } finally {
           db.close();
         }
@@ -292,25 +353,14 @@ export function localExecutor(opts: { orbitCommand?: readonly string[]; remote?:
         cleanup(repo);
       }
     },
-    async plain(g, cap) {
-      const repo = clone(g, g.commit);
-      try {
-        const t0 = Date.now();
-        const r = sh(['claude', '-p', g.goal, '--output-format', 'json', '--max-budget-usd', cap.toFixed(4), '--permission-mode', 'acceptEdits'], repo);
-        const wall = Date.now() - t0;
-        let reported: unknown;
-        try {
-          reported = (JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as { total_cost_usd?: unknown }).total_cost_usd;
-        } catch {
-          // An unreadable result still keeps the run.
-        }
-        // A spend the session did not report is unknown, not free: it is charged the session's cap, and the problem says so.
-        const spend = typeof reported === 'number' && Number.isFinite(reported) ? reported : cap;
-        const check = grade(g, repo);
-        return { end_state: r.status === 0 ? 'DONE' : 'FAILED', failure_class: null, attempts: 1, spend_usd: spend, wall_ms: wall, delivered: true, accepted: check.passed, problems: [...(spend === reported ? [] : [`the session reported no cost; it is charged its cap of $${cap.toFixed(4)}`]), ...(check.passed ? [] : [`held-out check failed: ${check.out}`])] };
-      } finally {
-        cleanup(repo);
-      }
+    plain: (g, cap) => runClaude(g, cap, false),
+    nativeGoal: {
+      checkSupport() {
+        const v = version();
+        if (!v || compareVersions(v, '2.1.139') < 0) throw new Error(`the native goal comparator requires Claude Code 2.1.139 or later (found ${v ?? 'no version'})`);
+      },
+      run: (g, cap) => runClaude(g, cap, true),
+
     },
   };
 }

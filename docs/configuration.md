@@ -1749,7 +1749,11 @@ a comment line with an unquoted `@generated`, or a line that says both
 generated and `DO NOT EDIT`), and a review finding filed as `missing-test` is refuted
 when the map links a test in the candidate to its file. `prompt_slice` adds
 the map's slice for the files a goal names to the planner and reviewer
-prompts, and tells the implementer about `orbit map query`.
+prompts, and tells the implementer about `orbit map query`. When a goal names no
+tracked path, each eligible file earns a point per importing file and per
+distinct matching goal word of four or more letters. Ties sort by path.
+Tests and generated files are excluded from the ranking. Compare this feature
+on the demo with `orbit bench --tier lab --without repo-map`.
 
 ## Environment variables
 

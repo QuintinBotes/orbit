@@ -53,9 +53,9 @@ describe('a dependency install in a checkout materialized again (#133)', () => {
     expect(rows(lab, 'marker')).toHaveLength(0);
 
     await step(lab.deps, lab.runId, new AbortController().signal);
-    // mutate's pass is reused from the first try, so marker is the first check in the new checkout.
-    expect(rows(lab, 'mutate')).toHaveLength(1);
-    expect(rows(lab, 'marker').map((r) => r.status)).toEqual(['PASSED']);
+    // The install runs again, then the same tracked rewrite invalidates the new check result.
+    expect(rows(lab, 'mutate').map((r) => r.voided)).toEqual([true, true]);
+    expect(rows(lab, 'marker')).toHaveLength(0);
     expect(installRoots(lab).map((r) => r.status)).toEqual(['PASSED', 'PASSED']);
   }, 120_000);
 
@@ -85,7 +85,8 @@ describe('a dependency install in a checkout materialized again (#133)', () => {
     await materializeCandidate(lab.repo, getCandidate(lab.db, ctx.candidate!.id).commitSha, dir, { readOnly: false });
 
     await step(lab.deps, lab.runId, new AbortController().signal);
-    expect(rows(lab, 'marker').map((r) => r.status)).toEqual(['PASSED']);
+    expect(rows(lab, 'mutate').map((r) => r.voided)).toEqual([true, true]);
+    expect(rows(lab, 'marker')).toHaveLength(0);
     expect(installRoots(lab).map((r) => r.status)).toEqual(['PASSED', 'PASSED']);
   }, 120_000);
 

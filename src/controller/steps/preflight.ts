@@ -485,7 +485,10 @@ async function preinstallWorktree(ctx: RunContext, repo: string, worktree: strin
     }
   } catch (err) {
     if (isOrbitError(err, 'CANCELLED')) throw err;
-    decide(ctx, { kind: 'preflight.worktree-install', summary: `dependencies were not preinstalled in the implementer's worktree: ${messageOf(err)}` });
+    // A tracked rewrite is handled by the worktree cleanup below, which records the affected paths.
+    if (!isOrbitError(err, 'STALE_EVIDENCE') || !Array.isArray(err.details?.changed)) {
+      decide(ctx, { kind: 'preflight.worktree-install', summary: `dependencies were not preinstalled in the implementer's worktree: ${messageOf(err)}` });
+    }
   }
   const left = await worktreeChanges(worktree);
   if (left.length === 0) return;

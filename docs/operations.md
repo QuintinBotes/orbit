@@ -551,7 +551,7 @@ installed plugin.
 orbit bench --tier lab                                  # the regression suite: fake providers, no model
 orbit bench --tier lab --only advisory-finding-repaired # one scenario; writes no scorecard without --out
 orbit bench --tier lab --without diagnosis              # the same scenarios with a stage off, compared
-orbit bench --tier live --budget 40 --approved-by <owner> [--baseline]   # spends money
+orbit bench --tier live --budget 40 --approved-by <owner> [--baseline] [--goal-baseline]   # spends money
 ```
 
 - **lab**: one scenario per issue Orbit fixed (`src/bench/scenarios.ts`),
@@ -577,6 +577,16 @@ orbit bench --tier live --budget 40 --approved-by <owner> [--baseline]   # spend
   brief is the failure records as they are) or `fail-before` (new tests are
   not run on the base revision). Scope, secrets and verification are gates
   and cannot be turned off.
+
+Add `--goal-baseline` to compare with Claude Code's native `/goal` command
+(Claude Code 2.1.139 or newer). Both baseline flags can be used together.
+All selected arms share the approved budget equally across their trials.
+Each uses the same public goal and starting commit, with the hidden tests
+applied after the session. The JSON records the CLI version, reported models,
+stop reason, measured cost when available, and the native evaluator's verdict
+when its session transcript exposes one. A missing verdict is unknown. The
+hidden grade is computed independently. The per-goal table counts how often
+each arm passed in three trials and lists incomplete groups separately.
 
 The headline of every scorecard is the false-done rate of its version: runs
 reported done that were later found defective, over the runs reported done.

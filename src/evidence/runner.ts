@@ -32,6 +32,7 @@ import {
   planCheckRun,
   recordFailure,
   setCheckFlaky,
+  voidCheckRun,
   type CheckRunRecord,
   type FailureSource,
   type FinishedCheck,
@@ -213,6 +214,34 @@ export async function resumeChecks(ctx: RunnerContext): Promise<CheckResult[]> {
   return results;
 }
 
+/**
+ * A STALE_EVIDENCE from a tree guard (it carries the tracked files that changed), as opposed to one from a checkout
+ * that held the wrong tree before anything ran: only the guard's kind voids results (issue #278).
+ */
+function isTreeGuardStale(err: unknown): err is OrbitError {
+  return isOrbitError(err, 'STALE_EVIDENCE') && Array.isArray(err.details?.changed);
+}
+
+/** Invalidate the attempts together before the checkout is removed and a step can retry. */
+function voidSetResults(ctx: RunnerContext, subject: CheckSubject, checkout: string, ids: readonly string[], serial: boolean, err: OrbitError): OrbitError {
+  const ran = ctx.db.tx(() => {
+    const rows = listCheckRuns(ctx.db, { runId: ctx.run.id, candidateId: subject.candidateId }).filter((row) =>
+      row.treeHash === subject.treeHash && ids.includes(row.checkId) &&
+      (row.checkout === checkout || (row.checkout === null && (row.cwd === ctx.checkoutDir || row.cwd.startsWith(ctx.checkoutDir + sep)))),
+    );
+    for (const row of rows) voidCheckRun(ctx.db, row.id);
+    return rows.map((row) => row.checkId);
+  });
+  const last = ran.at(-1);
+  if (serial && last) {
+    return new OrbitError('STALE_EVIDENCE', `${err.message}; check ${last} rewrote the tracked files`, { ...err.details, rewrittenBy: last });
+  }
+  if (ran.length && !serial && err.details?.checkId) {
+    return new OrbitError('STALE_EVIDENCE', `${err.message}; checks in the affected checkout: ${[...new Set(ran)].join(', ')}`, { ...err.details, checkIds: [...new Set(ran)] });
+  }
+  return err;
+}
+
 /** Shared by runChecks and the baseline: run definitions for one subject with bounded parallelism. */
 export async function runCheckSet(ctx: RunnerContext, subject: CheckSubject, defs: readonly CheckDefinition[]): Promise<CheckResult[]> {
   assertPolicy(ctx);
@@ -221,6 +250,10 @@ export async function runCheckSet(ctx: RunnerContext, subject: CheckSubject, def
   const results: (CheckResult | null)[] = new Array(defs.length).fill(null);
   const errors: unknown[] = [];
   let next = 0;
+  if (defs.length === 0) return [];
+  const checkout = await checkoutId(ctx.checkoutDir);
+  const ids = defs.map((def) => def.id);
+  const workers = Math.min(limit, defs.length);
   const worker = async () => {
     for (;;) {
       const i = next++;
@@ -231,7 +264,7 @@ export async function runCheckSet(ctx: RunnerContext, subject: CheckSubject, def
       }
       if (cancelRequested(ctx)) return;
       try {
-        results[i] = await executeCheckGroup(ctx, subject, defs[i]!);
+        results[i] = await executeCheckGroup(ctx, subject, defs[i]!, checkout);
       } catch (err) {
         // A cancellation that lands between two checks just means the rest never start.
         if (isOrbitError(err, 'CANCELLED') && cancelRequested(ctx)) return;
@@ -240,12 +273,18 @@ export async function runCheckSet(ctx: RunnerContext, subject: CheckSubject, def
       }
     }
   };
-  const workers = Math.min(limit, defs.length);
   await Promise.all(Array.from({ length: workers }, worker));
-  if (errors.length > 0) throw errors[0];
-  // Checks that ran at once all passed the launch-time tree check before any of them could write. One that rewrote a
-  // tracked file did so while the others ran, so none of the set's results is evidence for the candidate (#266 review).
-  if (workers > 1 && !detached(ctx) && !cancelRequested(ctx)) await assertSetUnmodified(ctx.checkoutDir, defs.map((d) => d.id));
+  try {
+    // Let every worker settle before voiding the set, even when a different worker failed first.
+    const stale = errors.find(isTreeGuardStale);
+    if (stale) throw stale;
+    if (errors.length > 0) throw errors[0];
+    if (!detached(ctx) && !cancelRequested(ctx)) {
+      await assertCheckoutUnmodified(ctx.checkoutDir, subject.treeHash, { finished: ids, serial: workers === 1 });
+    }
+  } catch (err) {
+    throw isTreeGuardStale(err) ? voidSetResults(ctx, subject, checkout, ids, workers === 1, err) : err;
+  }
   return results.filter((r): r is CheckResult => r !== null);
 }
 
@@ -447,20 +486,21 @@ function dirsFor(subject: CheckSubject, checkId: string, index: number): Attempt
   };
 }
 
-async function executeCheckGroup(ctx: RunnerContext, subject: CheckSubject, def: CheckDefinition, recordedCheckout?: string | null): Promise<CheckResult> {
+async function executeCheckGroup(ctx: RunnerContext, subject: CheckSubject, def: CheckDefinition, checkout: string | null): Promise<CheckResult> {
   const configHash = configHashFor(ctx.snapshot, def);
   const binding: EvidenceBinding = { candidateId: subject.bindingId, treeHash: subject.treeHash, checkConfigHash: configHash, policyHash: ctx.run.policyHash };
   const query = { runId: ctx.run.id, candidateId: subject.candidateId, checkId: def.id };
   const bound = CHECKOUT_BOUND_CHECK_IDS.has(def.id);
-  const checkout = !bound ? null : recordedCheckout !== undefined ? recordedCheckout : await checkoutId(ctx.checkoutDir);
 
   const loadGroup = (): CheckRunRecord[] => {
+    // A voided attempt (issue #278) is no evidence: it neither counts as this check's group nor stands in its way.
     const rows = recordsOf(ctx).list(ctx.db, query).filter((r) => !bound || r.checkout === checkout);
     const root = [...rows].reverse().find((r) => r.rerunOf === null);
-    if (!root || ctx.setAside?.has(root.id)) return [];
+    if (!root || root.voided || ctx.setAside?.has(root.id)) return [];
     // A group recorded under another configuration or policy says nothing about this one.
     if (root.checkConfigHash !== configHash || root.policyHash !== ctx.run.policyHash || root.treeHash !== subject.treeHash) return [];
-    return rows.filter((r) => r.id === root.id || r.rerunOf === root.id);
+    const group = rows.filter((r) => r.id === root.id || r.rerunOf === root.id);
+    return group.some((r) => r.voided) ? [] : group;
   };
 
   let group = loadGroup();
@@ -642,7 +682,7 @@ export function checkEnv(def: CheckDefinition, dirs: Pick<AttemptDirs, 'homeDir'
 async function launchAttempt(ctx: RunnerContext, subject: CheckSubject, def: CheckDefinition, configHash: string, rerunOf: string | null, checkout: string | null = null): Promise<CheckRunRecord> {
   const argv = def.shell ? ['/bin/sh', '-c', def.command[0]!] : [...def.command];
   const cwd = safeCwd(ctx.checkoutDir, def.cwd);
-  await assertCheckoutUnmodified(ctx.checkoutDir, def.id);
+  await assertCheckoutUnmodified(ctx.checkoutDir, subject.treeHash, { next: def.id });
   const records = recordsOf(ctx);
   const index = records.list(ctx.db, { runId: ctx.run.id, candidateId: subject.candidateId, checkId: def.id }).length;
   const dirs = dirsFor(subject, def.id, index);
@@ -687,7 +727,7 @@ async function launchAttempt(ctx: RunnerContext, subject: CheckSubject, def: Che
         limitations: [...wrapped.limitations, ...(toolchains.env.NuGetAudit === 'false' && env.NuGetAudit === 'false' ? [NUGET_AUDIT_LIMITATION] : [])],
         rerunOf,
         checkout,
-        afterEnd: checkout !== null && ctx.installAfterEnd === true,
+        afterEnd: CHECKOUT_BOUND_CHECK_IDS.has(def.id) && ctx.installAfterEnd === true,
       },
       ctx.clock,
     );
@@ -813,23 +853,23 @@ function msbuildFixWhere(ctx: Pick<RunnerContext, 'snapshot'>, def: CheckDefinit
  * bound to a tree it never saw. Untracked and ignored output (builds,
  * node_modules, reports) is not part of the tree and is allowed.
  */
-/** After checks ran at once: the same rule as assertCheckoutUnmodified, for the whole set. */
-async function assertSetUnmodified(dir: string, ran: readonly string[]): Promise<void> {
-  const out = await git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=no', '--ignore-submodules=none']);
-  const changed = out.split('\0').filter(Boolean).map((rec) => rec.slice(3));
-  if (changed.length > 0) {
-    const shown = changed.slice(0, 10).join(', ') + (changed.length > 10 ? `, and ${changed.length - 10} more` : '');
-    throw new OrbitError('STALE_EVIDENCE', `the checkout no longer holds the candidate tree after checks ${ran.join(', ')} ran at once (tracked files changed: ${shown}); none of their results is evidence for the candidate`, { checkout: dir, changed: changed.slice(0, 50), checkIds: [...ran] });
+async function assertCheckoutUnmodified(dir: string, tree: string, phase: { next: string } | { finished: readonly string[]; serial: boolean }): Promise<void> {
+  // Compare the index to the original tree as well as the worktree to the index. This also catches
+  // a check that staged or committed its rewrite, and leaves untracked build output alone.
+  const [index, worktree] = await Promise.all([
+    git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--ignore-submodules=untracked', tree, '--']),
+    git(dir, ['diff', '--name-only', '--no-renames', '-z', '--ignore-submodules=untracked', '--']),
+  ]);
+  const changed = [...new Set((index + worktree).split('\0').filter(Boolean))].sort();
+  if (changed.length === 0) return;
+  const shown = changed.slice(0, 10).join(', ') + (changed.length > 10 ? `, and ${changed.length - 10} more` : '');
+  const files = `(tracked files changed: ${shown})`;
+  const details = { checkout: dir, changed: changed.slice(0, 50) };
+  if ('next' in phase) {
+    throw new OrbitError('STALE_EVIDENCE', `the checkout no longer holds the candidate tree ${files}; check ${phase.next} was not started`, { ...details, checkId: phase.next });
   }
-}
-
-async function assertCheckoutUnmodified(dir: string, nextCheck: string): Promise<void> {
-  const out = await git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=no', '--ignore-submodules=none']);
-  const changed = out.split('\0').filter(Boolean).map((rec) => rec.slice(3));
-  if (changed.length > 0) {
-    const shown = changed.slice(0, 10).join(', ') + (changed.length > 10 ? `, and ${changed.length - 10} more` : '');
-    throw new OrbitError('STALE_EVIDENCE', `the checkout no longer holds the candidate tree (tracked files changed: ${shown}); check ${nextCheck} was not started`, { checkout: dir, changed: changed.slice(0, 50), checkId: nextCheck });
-  }
+  const after = phase.serial ? 'after the serial checks' : `after checks ${phase.finished.join(', ')} ran at once`;
+  throw new OrbitError('STALE_EVIDENCE', `the checkout no longer holds the candidate tree ${after} ${files}; none of their results is evidence for the candidate`, { ...details, checkIds: phase.finished });
 }
 
 // ---------------------------------------------------------------------------

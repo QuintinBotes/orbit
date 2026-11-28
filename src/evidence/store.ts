@@ -190,6 +190,8 @@ export interface CheckRunRecord {
   timedOut: boolean;
   cancelled: boolean;
   flaky: boolean;
+  /** Recorded on a checkout then found not to hold the subject's tree (issue #278): unusable as evidence, never reused. */
+  voided: boolean;
   /** Id of the first attempt when this row is a flakiness rerun. */
   rerunOf: string | null;
   pid: number | null;
@@ -200,7 +202,7 @@ export interface CheckRunRecord {
   artifacts: CheckResult['artifacts'];
   /** Limits the isolation provider reported for this run, kept in the artifacts column's sibling meta. */
   limitations: string[];
-  /** The identity of the checkout a checkout-bound check ran in (evidence/git.ts checkoutId), kept beside the limitations; null for any other. */
+  /** The checkout in which the attempt ran. Older records may omit it. */
   checkout: string | null;
   startedAt: number;
   endedAt: number | null;
@@ -239,6 +241,7 @@ interface ArtifactsBlob {
   artifacts: CheckResult['artifacts'];
   limitations: string[];
   checkout?: string;
+  voided?: boolean;
 }
 
 function toCheckRun(r: CheckRunRow): CheckRunRecord {
@@ -260,6 +263,7 @@ function toCheckRun(r: CheckRunRow): CheckRunRecord {
     timedOut: r.timed_out === 1,
     cancelled: r.cancelled === 1,
     flaky: r.flaky === 1,
+    voided: blob.voided === true,
     rerunOf: r.rerun_of,
     pid: r.pid,
     logPath: r.log_path,
@@ -365,7 +369,7 @@ export function finishCheckRun(db: OrbitDb, id: string, f: FinishedCheck): Check
       f.logSha256,
       f.fingerprint,
       f.excerpt,
-      JSON.stringify({ artifacts: f.artifacts, limitations: cur.limitations, ...(cur.checkout ? { checkout: cur.checkout } : {}) } satisfies ArtifactsBlob),
+      JSON.stringify({ artifacts: f.artifacts, limitations: cur.limitations, ...(cur.checkout ? { checkout: cur.checkout } : {}), ...(cur.voided ? { voided: true } : {}) } satisfies ArtifactsBlob),
       f.endedAt,
       id,
     );
@@ -376,6 +380,14 @@ export function finishCheckRun(db: OrbitDb, id: string, f: FinishedCheck): Check
 
 export function setCheckFlaky(db: OrbitDb, id: string, flaky: boolean): void {
   db.run('UPDATE check_runs SET flaky = ? WHERE id = ?', flaky ? 1 : 0, id);
+}
+
+/**
+ * Mark a recorded check run unusable as evidence (issue #278): it was measured on a checkout then found not to hold
+ * the tree its result is bound to. The row stays for the record; the runner never reuses it.
+ */
+export function voidCheckRun(db: OrbitDb, id: string): void {
+  db.run("UPDATE check_runs SET artifacts_json = json_set(coalesce(artifacts_json, '{}'), '$.voided', json('true')) WHERE id = ?", id);
 }
 
 export function getCheckRun(db: OrbitDb, id: string): CheckRunRecord {
