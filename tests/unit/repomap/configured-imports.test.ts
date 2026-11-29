@@ -43,3 +43,19 @@ it('ignores commented project references, type names in strings and ambiguous JV
   const index = managedIndex(['a','b'].map(dir => ({ path: dir + '/src/main/java/Thing.java', facts: duplicate })));
   expect(index.imports('src/test/kotlin/Scenario.kt', managedFacts('jvm', 'import example.Thing'))).toEqual([]);
 });
+
+it('does not treat a namespace name or another namespace’s qualified type as use of the imported type', () => {
+  const path = 'Core/Widget.cs';
+  const declarations = managedFacts('cs', 'namespace Widget; public class Widget {}');
+  const index = managedIndex([{ path, facts: declarations }]);
+  const unused = managedFacts('cs', 'using Widget; namespace Checks; class Scenario { Other.Widget value; }');
+  expect(index.covered(unused, [path])).toEqual([]);
+  const used = managedFacts('cs', 'using Widget; namespace Checks; class Scenario { Widget value; }');
+  expect(index.covered(used, [path])).toEqual([path]);
+});
+
+it('omits a nested JVM type when code imports it as if it were a package member', () => {
+  const path = 'src/main/java/api/Outer.java';
+  const index = managedIndex([{ path, facts: managedFacts('jvm', 'package api; public class Outer { class Nested {} }') }]);
+  expect(index.imports('src/test/java/Scenario.java', managedFacts('jvm', 'import api.Nested;'))).toEqual([]);
+});
