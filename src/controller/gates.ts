@@ -32,7 +32,7 @@ import type { ScopeReport } from '../evidence/types.ts';
 import type { UiRunResult } from '../ui/types.ts';
 import { isOrbitError } from '../core/errors.ts';
 import { criteriaBlockedByQuestions, openQuestions } from '../inquisition/questions.ts';
-import { listLedger, type QuestionRecord } from '../inquisition/store.ts';
+import { listLedger, listQuestions, type QuestionRecord } from '../inquisition/store.ts';
 import type { RunRecord } from './run-store.ts';
 import { getDecision } from '../storage/decisions.ts';
 import { proofResultId, type ProofResult } from '../review/proof.ts';
@@ -503,6 +503,8 @@ export function completionGate(db: OrbitDb, input: CompletionInput): GateResult<
   const { criteria: blocked, questions: waiting } = blockingQuestions(db, input.run.id);
   if (blocked.length > 0) reasons.push(`${blocked.join(', ')} ${blocked.length === 1 ? 'is' : 'are'} blocked by open question(s) ${waiting.map((q) => q.id).join(', ')} waiting for a person`);
   // A choice only a person may make (a needs-decision ledger entry) is not made by succeeding (spec section 10 "Ledger").
+  const confirmations = listQuestions(db, input.run.id).filter(q => q.safeDefault?.provisional && (q.status === 'assumed' || q.status === 'open'));
+  if (confirmations.length) reasons.push(`The owner must confirm provisional defaults ${confirmations.map(q => q.id).join(', ')}`);
   const undecided = listLedger(db, input.run.id, { status: 'needs-decision' }).map((e) => e.id);
   if (undecided.length > 0) reasons.push(`assumption ledger ${undecided.length === 1 ? 'entry' : 'entries'} ${undecided.join(', ')} ${undecided.length === 1 ? 'needs' : 'need'} a person's decision`);
   // Done means proven (issue #200): no run succeeds while a criterion audit, a MUST or a document check is open.

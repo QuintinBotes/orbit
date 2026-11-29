@@ -1,5 +1,5 @@
 /**
- * A verified candidate is always offered, even when the run stops (issue #169). A run that would end EXHAUSTED while it
+ * A verified candidate can be offered when a run stops (issue #169), once any provisional choices are settled (#270). A run that would end EXHAUSTED while it
  * holds a candidate that passed verification, and that was not delivered, ends BLOCKED instead and names that candidate:
  * its commit and ref, the checks it passed, and every review finding still open with its status, with one command that
  * delivers it as a draft pull request and one that discards it. The work was done and paid for; one of the run's own
@@ -11,6 +11,7 @@
  * `orbit status`, the CLI and a notification read the same record, and the failure class stays the one the EXHAUSTED end
  * would have had (failure-class.ts).
  */
+import { dispatchedCorrections, provisionalChoices } from '../inquisition/provisional.ts';
 import { join } from 'node:path';
 import { OrbitError, isOrbitError } from '../core/errors.ts';
 import { atomicWrite } from '../core/fsx.ts';
@@ -85,13 +86,19 @@ export function findVerifiedCandidate(db: OrbitDb, run: Pick<RunRecord, 'id' | '
   const candidates = listCandidates(db, run.id);
   if (candidates.some((c) => c.status === 'DELIVERED')) return null;
   if (db.get("SELECT 1 AS x FROM actions WHERE run_id = ? AND kind = 'push' AND state = 'SUCCEEDED'", run.id)) return null;
+  // A manual delivery offer must honor the same owner confirmation as automatic delivery.
+  const defaults = provisionalChoices(db, run.id);
+  const corrections = defaults.some(d => d.changed) ? dispatchedCorrections(db, run.id) : [];
+  if (defaults.some(d => d.answer === null || (d.changed && !corrections.some(r => r.corrected_defaults.includes(d.id))))) return null;
   for (const cand of candidates.reverse()) {
+    if (corrections.some(r => cand.seq <= r.rejected_seq || cand.treeHash === r.rejected_tree)) continue;
     const ev = currentEvidenceReport(db, run.id, cand.id);
     if (ev?.verdict !== 'PASS') continue;
     const reviews = listReviews(db, run.id, { includeInvalidated: true });
     const rounds = new Map(reviews.map((r) => [r.id, r.round] as const));
     const open = listFindings(db, run.id, { statuses: OPEN_STATUSES }).map((f) => ({ id: f.externalId ?? f.id, review_round: rounds.get(f.reviewId) ?? null, severity: f.severity, status: f.status, claim: clipAtWord(f.claim, 300) }));
     const approved = reviews.find((r) => r.treeHash === cand.treeHash && r.verdict === 'APPROVE' && r.invalidatedAt === null) ?? null;
+    if (corrections.length && !approved) continue;
     // Every value from the policy is one shell word in the commands a person runs, so none can start a second command,
     // and none is an option: git push reads its arguments after `--`, and a value with a leading '-' offers nothing.
     const { remote, base_branch: base, branch_prefix: prefix } = snapshot.config.repository;

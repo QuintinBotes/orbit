@@ -29,7 +29,7 @@ import type { InquisitionMode, Level, Reversibility } from './types.ts';
 // ---------------------------------------------------------------------------
 // Questions
 
-export const QUESTION_STATUSES = ['open', 'deferred', 'answered', 'withdrawn'] as const;
+export const QUESTION_STATUSES = ['open', 'deferred', 'assumed', 'answered', 'withdrawn'] as const;
 export type QuestionStatus = (typeof QUESTION_STATUSES)[number];
 
 export interface QuestionOption {
@@ -50,7 +50,7 @@ export interface QuestionRecord {
   /** What answering would change: implementation, proof, authority, scope. */
   changes: string[];
   recommendation: { option: string; reason: string } | null;
-  safeDefault: { exists: boolean; option: string | null; reason: string } | null;
+  safeDefault: { exists: boolean; option: string | null; reason: string; provisional?: boolean; originalChoice?: QuestionOption } | null;
   material: boolean;
   /** Work blocked until answered; criterion ids (AC-n) plus free-text work items. */
   affected: string[];
@@ -73,7 +73,7 @@ export interface NewQuestion {
   options: QuestionOption[];
   changes: string[];
   recommendation: { option: string; reason: string };
-  safeDefault: { exists: boolean; option: string | null; reason: string };
+  safeDefault: { exists: boolean; option: string | null; reason: string; provisional?: boolean; originalChoice?: QuestionOption };
   material: boolean;
   affected: string[];
   unblocked: string[];
@@ -125,7 +125,7 @@ function toQuestion(r: QuestionRow): QuestionRecord {
     ...(affected.key ? { key: affected.key } : {}),
     ...(affected.when ? { when: affected.when } : {}),
     recommendation: parseJson<{ option: string; reason: string } | null>(r.recommendation, null),
-    safeDefault: parseJson<{ exists: boolean; option: string | null; reason: string } | null>(r.safe_default, null),
+    safeDefault: parseJson<QuestionRecord['safeDefault']>(r.safe_default, null),
     material: r.material === 1,
     affected: affected.affected ?? [],
     unblocked: parseJson<string[]>(r.unblocked_json, []),
@@ -156,7 +156,7 @@ export function insertQuestion(db: OrbitDb, input: NewQuestion, clock: Clock, ac
       input.material ? 1 : 0,
       JSON.stringify({ affected: input.affected, changes: input.changes, key: input.key, when: input.when }),
       JSON.stringify(input.unblocked),
-      input.when ? 'deferred' : 'open',
+      input.when ? 'deferred' : input.safeDefault.provisional ? 'assumed' : 'open',
       now,
     );
     appendEvent(db, input.runId, 'question.created', actor, { question_id: id, mode: input.mode, material: input.material, affected: input.affected }, now);
@@ -214,7 +214,7 @@ export function widenQuestionAffected(db: OrbitDb, id: string, extra: readonly s
     const q = getQuestion(db, id);
     const added = extra.filter((w) => !q.affected.includes(w));
     if (added.length === 0) return q;
-    if (q.status !== 'open') throw new OrbitError('TRANSITION_INVALID', `question ${id} is ${q.status}; only an open question can be widened`, { questionId: id });
+    if (q.status !== 'open' && q.status !== 'assumed') throw new OrbitError('TRANSITION_INVALID', `question ${id} is ${q.status}; only a pending question can be widened`, { questionId: id });
     db.run('UPDATE questions SET affected_json = ? WHERE id = ?', JSON.stringify({ affected: [...q.affected, ...added], changes: q.changes, key: q.key, when: q.when }), id);
     appendEvent(db, q.runId, 'question.widened', actor, { question_id: id, added }, now);
     return getQuestion(db, id);
@@ -226,8 +226,8 @@ export function withdrawQuestion(db: OrbitDb, id: string, reason: string, clock:
   return db.tx(() => {
     const q = getQuestion(db, id);
     if (q.status === 'withdrawn') return q;
-    if (q.status !== 'open') throw new OrbitError('TRANSITION_INVALID', `question ${id} is ${q.status}; only an open question can be withdrawn`, { questionId: id });
-    db.run("UPDATE questions SET status = 'withdrawn' WHERE id = ? AND status = 'open'", id);
+    if (q.status !== 'open' && q.status !== 'assumed') throw new OrbitError('TRANSITION_INVALID', `question ${id} is ${q.status}; only a pending question can be withdrawn`, { questionId: id });
+    db.run("UPDATE questions SET status = 'withdrawn' WHERE id = ? AND status IN ('open', 'assumed')", id);
     appendEvent(db, q.runId, 'question.withdrawn', actor, { question_id: id, reason }, now);
     return getQuestion(db, id);
   });

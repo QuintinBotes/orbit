@@ -172,7 +172,7 @@ export function validateQuestion(q: unknown, opts: ValidateQuestionOptions = {})
 
 export interface QuestionClassification {
   material: boolean;
-  /** Safe to decide autonomously: not material, and a safe default exists. */
+  /** The named default is reversible. A material choice requires explicit evidence and later confirmation. */
   reversible: boolean;
   reasons: string[];
   categories: RiskCategory[];
@@ -197,7 +197,7 @@ function topicMatches(topic: string, text: string): boolean {
  */
 export function classifyQuestion(q: InquisitorQuestion, opts: ClassifyOptions = {}): QuestionClassification {
   const reasons: string[] = [];
-  const surface = [q.question, ...q.options.flatMap((o) => [o.label, o.description, o.consequences]), ...q.evidence].join('\n');
+  const surface = [q.question, ...q.options.flatMap((o) => [o.label, o.description, o.consequences]), ...q.evidence, q.safe_default.reason, q.recommendation_reason].join('\n');
   const categories = riskCategoriesInText(surface);
   if (q.material) reasons.push('the question is marked material');
   if (q.safe_default.exists === false) reasons.push('no safe default exists, so proceeding means guessing');
@@ -209,7 +209,10 @@ export function classifyQuestion(q: InquisitorQuestion, opts: ClassifyOptions = 
     if (topicMatches(topic, surface)) reasons.push(`the contract lists "${topic}" as a material topic`);
   }
   const material = reasons.length > 0;
-  return { material, reversible: !material && q.safe_default.exists, reasons, categories };
+  const reversible = q.safe_default.exists && q.safe_default.reversible !== false && (!material ||
+    (q.safe_default.reversible === true && reasons.length === 1 && q.material &&
+      !/\b(security|privacy|billing|compatibility|data integrity|spend cap|budget|spending)\b/i.test(surface)));
+  return { material, reversible, reasons, categories };
 }
 
 /** What of an answered question decides whether it still covers a later one. */
@@ -233,6 +236,7 @@ export function settles(answered: AnsweredAsk, asked: Pick<InquisitorQuestion, '
 }
 
 export interface PersistQuestionOptions extends ClassifyOptions {
+  allowProvisional?: boolean;
   when?: QuestionRecord['when'];
   actor?: string;
 }
@@ -263,6 +267,10 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
   const check = validateQuestion(q, opts);
   if (!check.valid) throw new OrbitError('SCHEMA_INVALID', `question rejected: ${check.problems.join('; ')}`, { problems: check.problems });
   const classification = classifyQuestion(q, opts);
+  const r = (text: string): string => redact(text.trim());
+  const options = q.options.map(o => ({ label: o.label.trim(), description: r(o.description), consequences: r(o.consequences) }));
+  const defaultOption = options.find(o => q.safe_default.option !== null && norm(o.label) === norm(q.safe_default.option))?.label ?? null;
+  const provisional = opts.allowProvisional === true && classification.material && classification.reversible && !opts.when;
   return db.tx(() => {
     // An answered question is still the answer to that ask: re-asking it would reopen what a person already settled and block the work again.
     const all = listQuestions(db, runId).filter((prior) => prior.when?.parent_id === opts.when?.parent_id && prior.when?.option === opts.when?.option);
@@ -270,16 +278,23 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
     // blocks: inquiries reword the options each time (e2e Nm8 asked one conflict three times), and two open records
     // would split the person's answer. An answered question stays strict (see settles).
     const asked = new Set(q.affected_work.map((w) => w.trim()).filter((w) => AC_ID.test(w)));
-    const open = all.find((o) => (o.status === 'open' || o.status === 'deferred' || (opts.when && o.status === 'withdrawn')) && sameAsk(o.question, q.question) && (optionKey(o.options) === optionKey(q.options) || o.affected.some((a) => asked.has(a))));
+    const open = all.find((o) => (o.status === 'open' || o.status === 'assumed' || o.status === 'deferred' || (opts.when && o.status === 'withdrawn')) && sameAsk(o.question, q.question) && (optionKey(o.options) === optionKey(q.options) || o.affected.some((a) => asked.has(a))));
     if (open) {
       // The same ask for further criteria blocks them too.
-      if (open.status !== 'open') return { question: open, created: false, classification };
+      // A later inquiry may discover risk or change the available options. Stop using the tentative choice immediately.
+      if (open.status === 'assumed' && (!provisional || JSON.stringify(open.options) !== JSON.stringify(options) || open.safeDefault?.option !== defaultOption)) {
+        const safe = { exists: q.safe_default.exists, option: defaultOption, reason: r(q.safe_default.reason), provisional: true,
+          originalChoice: open.options.find(o => o.label === open.safeDefault?.option) };
+        db.run("UPDATE questions SET status = 'open', options_json = ?, evidence = ?, recommendation = ?, safe_default = ? WHERE id = ?",
+          JSON.stringify(options), JSON.stringify(q.evidence.map(r)), JSON.stringify({ option: q.recommendation, reason: r(q.recommendation_reason) }), JSON.stringify(safe), open.id);
+        appendEvent(db, runId, 'question.confirmation-required', 'inquisition', { question_id: open.id }, clock.now());
+      }
+      if (open.status !== 'open' && open.status !== 'assumed') return { question: open, created: false, classification };
       return { question: widenQuestionAffected(db, open.id, q.affected_work.map((w) => w.trim()), clock, opts.actor ?? 'controller'), created: false, classification };
     }
     const settled = all.find((o) => o.status === 'answered' && settles(o, q));
     if (settled) return { question: settled, created: false, classification };
     // The worker read repository content to write this; whatever credential it quoted must not become a durable record.
-    const r = (text: string): string => redact(text.trim());
     const question = insertQuestion(
       db,
       {
@@ -289,10 +304,10 @@ export function persistQuestion(db: OrbitDb, runId: string, mode: InquisitionMod
         mode,
         question: r(q.question),
         evidence: q.evidence.map(r),
-        options: q.options.map((o) => ({ label: o.label.trim(), description: r(o.description), consequences: r(o.consequences) })),
+        options,
         changes: [...q.changes],
         recommendation: { option: q.recommendation.trim(), reason: r(q.recommendation_reason) },
-        safeDefault: { exists: q.safe_default.exists, option: q.safe_default.option, reason: r(q.safe_default.reason) },
+        safeDefault: { exists: q.safe_default.exists, option: defaultOption, reason: r(q.safe_default.reason), ...(provisional ? { provisional: true } : {}) },
         material: classification.material,
         affected: q.affected_work.map((w) => w.trim()),
         unblocked: q.unblocked_work.map((w) => w.trim()),

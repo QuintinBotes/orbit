@@ -124,8 +124,9 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
   if (after) return after;
 
   if (result.disposition === 'ask' || result.disposition === 'block') {
-    const questions = result.questions.map((q) => q.question);
-    return finishRun(ctx, 'BLOCKED', `${result.reason}${questions.length ? `; open questions: ${questions.slice(0, 5).join(' | ')}` : ''}`, { outcome: { inquiry: trigger.key, questions: result.questions.map((q) => q.id), blocked_criteria: result.blockedCriteria } });
+    const open = result.questions.filter(q => q.status === 'open');
+    const questions = open.map((q) => q.question);
+    return finishRun(ctx, 'BLOCKED', `${result.reason}${questions.length ? `; open questions: ${questions.slice(0, 5).join(' | ')}` : ''}`, { outcome: { inquiry: trigger.key, questions: open.map((q) => q.id), blocked_criteria: result.blockedCriteria } });
   }
   if (result.rejectGreen && ctx.candidate) {
     // Green checks do not count as proof while this holds (scenario 5): the next attempt must strengthen the proof.

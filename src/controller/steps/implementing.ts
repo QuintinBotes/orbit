@@ -32,6 +32,7 @@ import { decideTurnExtension } from '../../scheduling/turn-cap.ts';
 import { snapshotCandidate } from '../../evidence/candidate.ts';
 import { invalidateEvidence } from '../../evidence/freshness.ts';
 import { currentEvidenceReport, listCheckRuns, listEvidenceReports, listFailures } from '../../evidence/store.ts';
+import { provisionalChoices } from '../../inquisition/provisional.ts';
 import { progressSince } from '../../inquisition/repair.ts';
 import { attemptHistory } from './diagnosing.ts';
 import { cancelObsoleteWork } from './reviewing.ts';
@@ -56,7 +57,7 @@ export const WORKER_ENDED_EVENT = 'implementation.worker-ended';
 /** A repair brief waiting for an attempt, as DIAGNOSING, REVIEWING or AWAITING_CI wrote it. */
 export interface StoredBrief {
   attempt: number;
-  source: 'diagnosis' | 'review' | 'ci' | 'scope' | 'proof' | 'failures';
+  source: 'diagnosis' | 'review' | 'ci' | 'scope' | 'proof' | 'failures' | 'owner';
   fingerprint: string | null;
   brief: object;
   /** Paths of evidence the brief cites, relative to the run directory. */
@@ -557,6 +558,8 @@ function implementerPrompt(ctx: RunContext, n: number, workerId: string, auth: A
   const blocked = blockingQuestions(ctx.db, ctx.run.id).criteria;
   const stored = readJsonIfExists<StoredBrief>(briefPath(ctx, n));
   const briefs: PromptBrief[] = stored ? [{ label: `${stored.source} repair brief`, content: stored.brief, ref: `briefs/attempt-${n}.json` }] : [];
+  const defaults = provisionalChoices(ctx.db, ctx.run.id);
+  if (defaults.length) briefs.push({ label: 'provisional choices and owner answers to apply', content: defaults.map(d => d.statement) });
   const extension = turnExtensionsOf(ctx, n)[0] ?? null;
   if (extension) briefs.push({ label: 'what the earlier session said remains', content: extension.remainder });
   const refs: EvidenceRef[] = [];

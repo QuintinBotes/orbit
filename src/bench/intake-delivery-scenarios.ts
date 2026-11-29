@@ -70,7 +70,25 @@ function interview(shared: boolean): LabScenario {
   };
 }
 
+const style = interviewQuestion('wording', 'How should the not-found message be represented?', ['Keep the response text inline', 'Use a named message constant']);
+style.safe_default = { exists: true, reversible: true, option: 'A', reason: 'The local expression can be rewritten before delivery.' };
+
 export const intakeDeliveryScenarios: LabScenario[] = [
+  {
+    id: 'confirm-default-before-delivery', issue: 270, title: 'verify the candidate on a reversible default and ask the owner before delivery',
+    roles: {
+      planner: [planner({ decisions: [{ question: style.question, options: style.options.map(o => o.description), recommendation: 'A', material: true, affected_criteria: ['text'] }] })],
+      inquisitor: [{ structured: { mode: 'clarify', trigger: 'Choose the message representation', facts: [], assumptions: [], unknowns: [], ledger: [], interpretations: [], chosen_experiment: null, autonomous_decisions: [], questions: [style], amendments: [] } }],
+      implementer: [GOOD_IMPLEMENTATION()],
+    },
+    expect: { state: 'BLOCKED', failureClass: 'awaiting-decision', attempts: 1 },
+    inspect: async (lab, run) => {
+      const pending = openQuestions(lab.db(), run.id);
+      const passed = listEvidenceReports(lab.db(), run.id).some(e => e.verdict === 'PASS');
+      return passed && run.resumeState === 'DELIVERING' && pending.length === 1 && pending[0]?.safeDefault?.provisional
+        ? [] : ['The run must verify the candidate and wait at delivery for the recorded provisional choice.'];
+    },
+  },
   {
     id: 'visible-issue-goal', issue: 311, title: 'issue intake delivers the visible reproduction and retains the original body hash',
     sourceIssue: { number: 311, labels: ['bug'], title: 'Not-found response', body: bug },

@@ -298,6 +298,8 @@ ambiguity:
 
 With `plan_approval: always`, Orbit waits for an owner decision after planning and before the first implementation attempt. `complex` enables the gate for plans assessed as complex. The default is `never`. Pass `orbit run --approve-plan` to require approval for one run. Queued runs use the repository setting.
 
+With `resolve_reversible_choices: true`, an inquisitor can name a reversible default for a material choice and explain how to undo it. Orbit records the choice in the run report and uses it while work proceeds. At delivery, use `orbit questions <run-id>` to read the pending choices, answer each with `orbit decide`, then run `orbit resume`. An alternative answer sends the candidate through repair, verification and review. Questions involving risk, scope, authority, or fail-before approval still require a decision before affected work can proceed.
+
 ## scheduler
 
 ```yaml
