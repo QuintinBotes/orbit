@@ -9,7 +9,7 @@ name: Review Voice
 #
 # It needs the repository secret ANTHROPIC_API_KEY: a key scoped to a
 # workspace in the Anthropic Console, ideally one with a spend limit. Every
-# review is paid for by that key. Without it the step skips. Feedback on a
+# review is paid for by that key. Without it the trial skips. Feedback on a
 # finding is recorded with /review-voice:feedback in Claude Code.
 
 on:
@@ -33,13 +33,116 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      - name: Check trial configuration
+        id: gate
+        env:
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          echo "enabled=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [[ "$HAS_KEY" != true ]]; then echo "Review Voice skipped (no API key)." >> "$GITHUB_STEP_SUMMARY"; fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.gate.outputs.enabled == 'true'
         with:
-          # The base commit must be in the clone: the review reads its config from there.
+          # The reviewer reads the posting and approval policy from this PR's base commit.
           fetch-depth: 0
           persist-credentials: false
+          path: target
 
-      - uses: QuintinBotes/review-voice@6fcd6d47b2e72c8b403a4ca789438f379ee0734d # review-voice--v1.29.2
+      - name: Check out the pinned Review Voice CLI
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-          post: true
+          repository: QuintinBotes/review-voice
+          ref: 6fcd6d47b2e72c8b403a4ca789438f379ee0734d # review-voice--v1.29.2
+          persist-credentials: false
+          path: review-tool
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install Claude Code
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm install --global @anthropic-ai/claude-code@2.1.319
+
+      - name: Run the trial review
+        id: trial
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: target
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEW_VOICE_DATA_DIR: ${{ runner.temp }}/review-voice
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          umask 077
+          mkdir -p "$REVIEW_VOICE_DATA_DIR"
+          date -u +%FT%TZ > "$RUNNER_TEMP/trial-start"
+          code=0
+          node "$GITHUB_WORKSPACE/review-tool/plugins/review-voice/dist/review-voice.mjs" review \
+            --pr "$PR" --repository "$GITHUB_REPOSITORY" --mode auto --origin action --json --post \
+            > "$RUNNER_TEMP/trial.json" 2> "$RUNNER_TEMP/trial.stderr" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # Upstream treats a moved head or pending CI as a deferred review.
+          case "$code" in 3|4|6) exit 0 ;; *) exit "$code" ;; esac
+
+      - name: Summarize the trial review
+        if: always() && !cancelled() && steps.gate.outputs.enabled == 'true'
+        env:
+          CODE: ${{ steps.trial.outputs.code }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          report="$RUNNER_TEMP/trial.json"
+          posted=unknown
+          stage="review CLI"
+          result="Review unavailable"
+          diagnostic="Only the exit code was available."
+          if [[ -z "$CODE" ]]; then
+            stage="workflow setup or CLI launch"
+            diagnostic="The review returned no exit code. See the failed setup or launch step."
+            [[ -f "$RUNNER_TEMP/trial-start" ]] || posted=no
+          elif jq -e 'type == "object" and (.posted | type == "boolean") and (.findings | type == "array")' "$report" >/dev/null 2>&1; then
+            posted=$(jq -r 'if .posted then "yes" else "no" end' "$report")
+            stage=$(jq -r '.failure.stage as $s | if (["prep","carry","intent","lanes","verify","reproduce","second-pass","tie-break","score","challenge","edit","record","post"] | index($s)) != null then $s else "review CLI" end' "$report")
+            diagnostic=$(jq -r 'if .failure.mode == "failed_closed" then "Review Voice reported failed_closed." elif .failure.mode == "failed_open" then "Review Voice reported failed_open." else "See the review result and exit code." end' "$report")
+            # The pinned CLI returns post/verdict refusals in notes, including some after record.
+            failed_stage=$(jq -r '[.notes[]? | strings | capture("^(?<stage>post|verdict) exited (?<code>[0-9]{1,3}):")] | last | if . then "\(.stage) \(.code)" else empty end' "$report")
+            if [[ -n "$failed_stage" ]]; then
+              read -r stage stage_code <<< "$failed_stage"
+              diagnostic="The $stage command exited with code $stage_code."
+            fi
+            if [[ "$CODE" == 0 ]] && jq -e '.failure == null and (.exitCode == 0)' "$report" >/dev/null; then
+              if jq -e '.findings | length > 0' "$report" >/dev/null; then result="Review completed with findings"; else result="Review completed with no actionable findings"; fi
+            fi
+          fi
+          if [[ "$result" == "Review unavailable" && -s "$RUNNER_TEMP/trial.stderr" ]]; then
+            # stderr and report.error can quote prompts, tool output or diffs. Publish only fixed categories.
+            if grep -Eiq 'rate.limit|too many requests|HTTP 429' "$RUNNER_TEMP/trial.stderr"; then diagnostic="The provider reported a rate limit."
+            elif grep -Eiq 'authentication|invalid.api.key|HTTP 401' "$RUNNER_TEMP/trial.stderr"; then diagnostic="Authentication failed."
+            elif grep -Eiq 'timed? ?out|ETIMEDOUT' "$RUNNER_TEMP/trial.stderr"; then diagnostic="The review timed out."
+            elif [[ "$diagnostic" == "Only the exit code was available." ]]; then diagnostic="The CLI returned an unstructured error. Its raw text is private."; fi
+          fi
+          if [[ "$result" == "Review unavailable" ]] && {
+            grep -Fqi 'credit balance is too low' "$RUNNER_TEMP/trial.stderr" 2>/dev/null ||
+            jq -e '.error | strings | ascii_downcase | contains("credit balance is too low")' "$report" >/dev/null 2>&1;
+          }; then
+            diagnostic="The review provider reported insufficient credit."
+          fi
+          case "$CODE" in 3) result="Review deferred (head moved)" ;; 4|6) result="Review deferred (CI pending or requires a rerun)" ;; esac
+          # A process may die after submitting. Confirm only a marked review from this trial's head and time window.
+          if [[ "$posted" == unknown && -f "$RUNNER_TEMP/trial-start" ]]; then
+            if answer=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" 2>/dev/null | jq -er \
+              --arg head "$HEAD_SHA" --arg start "$(cat "$RUNNER_TEMP/trial-start")" \
+              'if any(.[][]; .commit_id == $head and .submitted_at >= $start and .user.login == "github-actions[bot]" and ((.body // "") | contains("<!-- review-voice "))) then "yes" else "no" end'); then posted=$answer; fi
+          fi
+          {
+            echo "## $result"
+            echo
+            echo "Stage: $stage. Posted a review: $posted. Exit code: ${CODE:-unavailable}."
+            echo "$diagnostic"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

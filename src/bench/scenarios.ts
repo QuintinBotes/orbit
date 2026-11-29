@@ -25,7 +25,7 @@ import { localExecutor } from './live.ts';
 import { listCandidates, listCheckRuns, listEvidenceReports } from '../evidence/store.ts';
 import type { FinalReport } from '../controller/report.ts';
 import type { RunRecord } from '../controller/run-store.ts';
-import { LabHost, writeLabScenario, type Lab } from './lab.ts';
+import { LabHost, orbitCheckoutRoot, writeLabScenario, type Lab } from './lab.ts';
 import { defaultCheck } from '../policy/config.ts';
 import { addAssertion, APPROVE, diagnosis, GOAL, GOOD_IMPLEMENTATION, implementer, NOT_FOUND_TEXT, planner, REGRESSION_DIAGNOSIS, review, scenario, SRC_FIX_REGRESSION, SRC_REGRESSION, SRC_TEXT, TEST_TEXT, TEXT_CRITERION } from './script.ts';
 import { falseDoneHeadline, type ScenarioRow } from './scorecard.ts';
@@ -58,6 +58,20 @@ export interface LabScenario {
   tweak?: (c: OrbitConfig) => void;
   expect: LabExpectation;
   inspect?: (lab: Lab, run: RunRecord, row: ScenarioRow, host: LabHost) => Promise<string[]>;
+}
+
+// These failures occur in Orbit's own verification tools. Run their regression fixtures as mandatory
+// demo checks so a regression blocks the baseline or delivery through the same gates as any other check.
+function verificationFixture(id: string, issue: number, title: string, file: string, test: string): LabScenario {
+  return {
+    id, issue, title,
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    tweak(c) {
+      const root = orbitCheckoutRoot();
+      c.checks.regression = { ...defaultCheck('regression'), mandatory: true, command: [process.execPath, join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--root', root, file, '-t', test] };
+    },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+  };
 }
 
 const LOW = {
@@ -430,6 +444,10 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     roles: { implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([])], verifier: [REGRESSION_DIAGNOSIS] },
     expect: { state: 'EXHAUSTED', failureClass: 'model', attempts: 2, reason: 'the failing checks were run twice', decisions: ['repair.same-tree-recheck', 'repair.non-progress'] },
   },
+  verificationFixture('watchdog-current-millisecond', 286, 'a check printing during the current clock tick stays active', 'tests/unit/recovery/watchdog.test.ts', 'a check still writing'),
+  verificationFixture('trial-exit-without-report', 342, 'a failed review with no report identifies the failed stage and checks for a posted review', 'tests/unit/scripts/review-voice-workflow.test.ts', 'keeps a CLI crash red'),
+  verificationFixture('offline-dotnet-targeting-pack', 343, 'the offline console fixture targets the framework supplied by the SDK', 'tests/integration/evidence/toolchains-sandbox.int.test.ts', 'uses SDK .* as its sole framework input'),
+  verificationFixture('macos-suite-time-budget', 346, 'macOS has time to finish the lab benchmark and plugin validation after a slow acceptance suite', 'tests/unit/scripts/macos-ci-budget.test.ts', 'leaves time for the entire lab'),
   {
     id: 'demo-browser-lock-matches-runner',
     issue: 339,

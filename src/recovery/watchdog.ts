@@ -227,7 +227,10 @@ function alreadyReported(db: OrbitDb, runId: string, lastActivity: number): bool
  * discarding it made a run that was printing look idle (#228).
  */
 function notAhead(t: number | null, clock: Clock): number | null {
-  return t !== null && t <= clock.now() ? t : null;
+  // Date.now() truncates to milliseconds, while a filesystem mtime can be fractional within that same tick.
+  if (t === null) return null;
+  const ms = Math.floor(t);
+  return ms <= clock.now() ? ms : null;
 }
 
 function workerActivity(opts: WatchdogOptions, w: WorkerRecord): number | null {

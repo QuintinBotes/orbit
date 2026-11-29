@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkSandboxCheck } from '../../../src/cli/commands/doctor-sandbox.ts';
 import { candidateSubject, INSTALL_CHECK_ID, runCheckSet, runChecks } from '../../../src/evidence/runner.ts';
 import { SandboxRuntimeIsolation } from '../../../src/isolation/sandbox-runtime.ts';
-import { toolchainCacheRoot } from '../../../src/isolation/toolchains.ts';
+import { SDK_TARGET_FRAMEWORK, toolchainCacheRoot } from '../../../src/isolation/toolchains.ts';
 import { defaultCheck, defaultConfig } from '../../../src/policy/config.ts';
 import type { CheckDefinition } from '../../../src/policy/types.ts';
 import { repoKeyFor } from '../../../src/storage/retention.ts';
@@ -157,10 +158,28 @@ describe.skipIf(skipFor('java') !== null)(title('a single-file java check under 
   }, 180_000);
 });
 
+const consoleProject = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>${SDK_TARGET_FRAMEWORK}</PropertyGroup></Project>\n`;
+
+describe('offline console project targeting', () => {
+  it.each(['9.0', '10.0'])('uses SDK %s as its sole framework input', (version) => {
+    expect(consoleProject.replace('$(NETCoreAppMaximumVersion)', version)).toContain(`<TargetFramework>net${version}</TargetFramework>`);
+  });
+});
+
+describe.skipIf(!tools.dotnet)('MSBuild evaluation of the offline fixture', () => {
+  it.each(['9.0', '10.0'])('resolves the installed SDK targeting pack for %s', (version) => {
+    const dir = mkdtempSync(join(tmpdir(), 'orbit-dotnet-tfm-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'acme.csproj'), consoleProject);
+    const framework = execFileSync(tools.dotnet!, ['msbuild', 'acme.csproj', '-getProperty:TargetFramework', `-p:NETCoreAppMaximumVersion=${version}`], { cwd: dir, encoding: 'utf8' });
+    expect(framework.trim()).toBe(`net${version}`);
+  });
+});
+
 describe.skipIf(skipFor('dotnet') !== null)(title('a dotnet build check under srt with the NuGet cache read-only', skipFor('dotnet')), () => {
   it('builds a minimal console project', async () => {
     const files = {
-      'acme.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>\n',
+      'acme.csproj': consoleProject,
       'Program.cs': 'System.Console.WriteLine("hello acme");\n',
     };
     const { r, log, cacheRoot } = await check([checkDef('build', { command: [tools.dotnet!, 'build'], timeout_seconds: 300 })], files);
