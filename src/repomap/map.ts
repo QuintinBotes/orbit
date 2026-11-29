@@ -12,6 +12,7 @@
  * changed files.
  * The cache is a convenience: a cache that cannot be read or written makes a full build, never a failed one.
  */
+import type { Partner } from './history.ts';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +31,7 @@ export interface RepoMapFile {
   /** Bytes. */
   size: number;
   generated: boolean;
+  cochange?: Partner[];
   test: boolean;
   /** Tracked files this file imports. */
   imports: string[];
@@ -38,6 +40,7 @@ export interface RepoMapFile {
 }
 
 export interface RepoMap {
+  history?: { commit: string; considered: number; read: number; reused: number };
   tree: string;
   files: RepoMapFile[];
   /** Check id to the tracked files or directories its command or cwd names. */
@@ -80,7 +83,7 @@ interface Stored {
 export async function buildRepoMap(repoRoot: string, rev: string, opts: { checks?: MapChecks } = {}): Promise<RepoMap> {
   if (rev.startsWith('-')) throw new OrbitError('GIT_FAILED', `refusing revision ${JSON.stringify(rev)}: it would be read as an option`);
   const tree = (await gitBuf(repoRoot, ['rev-parse', '--verify', '--quiet', `${rev}^{tree}`])).toString('utf8').trim();
-  const dir = await cacheDir(repoRoot);
+  const dir = await mapCacheDir(repoRoot);
   const hit = dir === null ? null : readStored(join(dir, `${tree}.json`), tree);
   if (hit) return derive(hit, opts.checks ?? {}, { cached: true, parsed: 0, reused: 0 });
 
@@ -409,7 +412,7 @@ function parseBatch(out: Buffer): Map<string, string> {
   return texts;
 }
 
-function gitBuf(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Buffer> {
+export function gitBuf(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
@@ -430,7 +433,7 @@ function gitBuf(cwd: string, args: string[], input?: string, env: Record<string,
 // ---------------------------------------------------------------------------
 // The cache
 
-async function cacheDir(repoRoot: string): Promise<string | null> {
+export async function mapCacheDir(repoRoot: string): Promise<string | null> {
   try {
     return join((await gitBuf(repoRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).toString('utf8').trim(), 'orbit', 'repomap');
   } catch {

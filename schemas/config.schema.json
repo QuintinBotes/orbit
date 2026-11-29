@@ -478,6 +478,10 @@
       "additionalProperties": false,
       "required": ["prompt_slice", "prompt_slice_tokens", "prompt_slice_min_files"],
       "properties": {
+        "history": { "type": "boolean" },
+        "min_support": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "max_commits": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "prompt_slice": { "type": "boolean" },
         "prompt_slice_tokens": { "type": "integer", "minimum": 100, "maximum": 8000 },
         "prompt_slice_min_files": { "type": "integer", "minimum": 0 }

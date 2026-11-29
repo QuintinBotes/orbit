@@ -18,6 +18,8 @@ import { visibleIssueText } from '../core/text.ts';
 import { canonicalJson } from '../core/hash.ts';
 import type { ScopeReport } from '../evidence/types.ts';
 import type { PolicySnapshot } from './types.ts';
+import { defaultRepoMap } from './config.ts';
+import { addHistory, missingPartners } from '../repomap/history.ts';
 import { buildRepoMap } from '../repomap/map.ts';
 import { BUILTIN_PROTECTED_PATHS, INSTRUCTION_FILE_GLOBS } from './builtin.ts';
 import { compileGlobs, globsName } from './globs.ts';
@@ -142,9 +144,20 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
   const testLayout = await loadTestLayout(gitTreeReader(async (args) => (await git(repoRoot, [...args])).toString('utf8')), base, cand, changes.map((c) => c.path));
   const weakening = detectWeakening(weakeningInputs, testLayout);
 
+  let history: Pick<ScopeReport, 'cochange_missing' | 'cochange_unavailable'> = {};
+  if (config.repo_map?.history) {
+    try {
+      const map = await addHistory(repoRoot, base, await buildRepoMap(repoRoot, base), config.repo_map, config.scope.generated_paths ?? []);
+      history = { cochange_missing: missingPartners(map, changes.map(c => c.path), config.repo_map.min_confidence ?? defaultRepoMap().min_confidence) };
+    } catch {
+      // History is an advisory signal. A missing Git object must not invalidate independent evidence.
+      history = { cochange_unavailable: true };
+    }
+  }
   const limits = config.scheduler.hard_limits;
   const withinSize = changes.length <= limits.changed_files && changedLines <= limits.changed_lines;
   return {
+    ...history,
     allowed_paths_pass: forbidden.length === 0 && outOfScope.length === 0,
     forbidden_paths_changed: forbidden,
     out_of_scope_paths_changed: outOfScope,

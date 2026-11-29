@@ -213,8 +213,8 @@ export function defaultConfig(mode: RunMode = DEFAULT_MODE): OrbitConfig {
 }
 
 /** #175: the prompt slice is off until a full benchmark shows it helps; the map's deterministic uses are always on. */
-export function defaultRepoMap(): RepoMapConfig {
-  return { prompt_slice: false, prompt_slice_tokens: 1500, prompt_slice_min_files: 500 };
+export function defaultRepoMap(): Required<RepoMapConfig> {
+  return { prompt_slice: false, prompt_slice_tokens: 1500, prompt_slice_min_files: 500, history: false, max_commits: 1000, min_support: 3, min_confidence: 0.6 };
 }
 
 /** The repository map settings of a config; a snapshot written before the section existed reads the defaults. */

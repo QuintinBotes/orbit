@@ -13,6 +13,7 @@
  * lessons that were shown, and promote to the global graph only when the
  * repository opted in and the publication guard clears the text.
  */
+import { describePartner, type MissingPartner } from '../repomap/history.ts';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +100,8 @@ export interface FinalReport {
    * candidate's tree (or of any tree when it has none); absent when the proof gate never ran.
    */
   proof?: ProofResult;
+  cochange_missing?: MissingPartner[];
+  cochange_unavailable?: true;
   evidence: { report_id: string; verdict: string; tree_hash: string; candidate_revision: string } | null;
   reviews: { id: string; provider: string; model: string | null; verdict: string; tree_hash: string; findings: number; tool_calls?: number | null; reasoning_tokens?: number | null }[];
   /**
@@ -374,6 +377,8 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
     ...(ev?.report.ui.length ? { ui: ev.report.ui } : {}),
     checks: ev?.report.checks.map((c) => ({ id: c.id, status: c.status, exit_code: c.exit_code, flaky: c.flaky, log: c.log })) ?? [],
     ...(proof ? { proof } : {}),
+    ...(ev?.report.scope.cochange_missing ? { cochange_missing: ev.report.scope.cochange_missing } : {}),
+    ...(ev?.report.scope.cochange_unavailable ? { cochange_unavailable: true } : {}),
     evidence: ev ? { report_id: ev.id, verdict: ev.verdict, tree_hash: ev.treeHash, candidate_revision: ev.report.candidate_revision } : null,
     reviews: reviews.map((r) => ({ id: r.id, provider: r.provider, model: r.model, verdict: r.verdict, tree_hash: r.treeHash, findings: findings.filter((f) => f.reviewId === r.id).length, ...depthOf(depths.get(r.id)) })),
     reviewer,
@@ -667,6 +672,8 @@ export function renderMarkdown(r: FinalReport): string {
       out.push('');
     }
   }
+  if (r.cochange_missing?.length) out.push('## Files that usually change together', '', list(r.cochange_missing.map(describePartner)), '');
+  if (r.cochange_unavailable) out.push('File co-change history was unavailable for this base revision.', '');
   if (r.evidence) out.push(`Evidence report ${r.evidence.report_id}: ${r.evidence.verdict} on tree ${r.evidence.tree_hash}.`, '');
   out.push('## Reviews', '');
   if (r.reviewer) out.push(reviewerLine(r.reviewer), '');

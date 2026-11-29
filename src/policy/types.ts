@@ -212,6 +212,10 @@ export interface ProviderConfig {
 
 /** The repository map's prompt slice (#175); the map's deterministic uses take no settings. */
 export interface RepoMapConfig {
+  history?: boolean;
+  min_support?: number;
+  max_commits?: number;
+  min_confidence?: number;
   /** Give the planner and the reviewer the map's slice for the files a goal names. Off until a full benchmark shows it helps. */
   prompt_slice: boolean;
   /** The slice's token limit. */

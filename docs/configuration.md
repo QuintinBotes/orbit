@@ -1744,10 +1744,17 @@ notifies on the desktop only (Linux; nothing on macOS).
 
 ```yaml
 repo_map:
+  history: false              # advisory file associations from first-parent Git history
+  max_commits: 1000           # maximum first-parent commits to consider
+  min_support: 3              # eligible commits changing both files
+  min_confidence: 0.6         # proportion of changes to the first file that also changed its partner
   prompt_slice: false         # off until a full benchmark shows the slice helps
   prompt_slice_tokens: 1500   # 100 to 8000
   prompt_slice_min_files: 500 # repositories with fewer tracked files get no slice
 ```
+
+Use `orbit map build --history` for a one-time index. `orbit map query <path>` lists partners with support and directional confidence for the indexed commit. Enabling `repo_map.history` also records missing partners against each candidate's frozen base. Merge commits, changes touching more than 30 files, and generated paths are excluded. In shallow clones only available parent diffs contribute. The report labels partners as advisory. The review prompt includes them when `prompt_slice` is enabled.
+
 
 The repository map (`orbit map build`, `orbit map query <path>`) lists a
 tree's files with their sizes, which are generated, which tests cover each

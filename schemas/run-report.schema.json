@@ -50,6 +50,19 @@
         }
       }
     },
+    "cochange_missing": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["changed", "path", "support", "confidence"],
+        "properties": {
+          "changed": { "type": "string" }, "path": { "type": "string" },
+          "support": { "type": "integer", "minimum": 1 },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "cochange_unavailable": { "const": true },
     "evidence": {
       "type": ["object", "null"],
       "required": ["report_id", "verdict", "tree_hash", "candidate_revision"],
