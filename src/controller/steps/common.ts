@@ -181,7 +181,7 @@ export async function finishRun(ctx: RunContext, to: Extract<RunState, 'SUCCEEDE
 
 /** Withdraw every question still open when the run is cancelled: nobody is left to answer it. */
 function closeQuestionsOfCancelledRun(ctx: RunContext): void {
-  for (const q of listQuestions(ctx.db, ctx.run.id, { status: 'open' })) withdrawQuestion(ctx.db, q.id, 'the run was cancelled', ctx.clock);
+  for (const q of listQuestions(ctx.db, ctx.run.id).filter(q => q.status === 'open' || q.status === 'assumed')) withdrawQuestion(ctx.db, q.id, 'the run was cancelled', ctx.clock);
 }
 
 /** The longest outcome reason a run row keeps; outcome_json keeps the whole text. */

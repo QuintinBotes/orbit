@@ -118,7 +118,7 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
   }).finally(account);
   const patch = hashObject(result.contract) !== hashObject(contract) ? { contractJson: JSON.stringify(result.contract), contractHash: hashObject(result.contract) } : undefined;
   // A needs-decision entry this inquiry derived went to a person with its questions; one it did not ask about is asked before success.
-  recordAskedLedger(ctx, trigger.key, result.ledger ?? [], result.questions ?? []);
+  recordAskedLedger(ctx, trigger.key, result.ledger ?? [], [...(result.questions ?? []), ...(result.provisionalQuestions ?? [])]);
   if (patch) atomicWriteJson(join(ctx.runDir, 'contract.json'), result.contract);
   const after = await safePoint(ctx);
   if (after) return after;

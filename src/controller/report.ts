@@ -31,6 +31,7 @@ import { listEvidenceReports } from '../evidence/store.ts';
 import { listFindings, listReviews } from '../review/store.ts';
 import { readSecurityPolicy } from '../review/resolve.ts';
 import { REVIEWER_FAILED_KIND, SAME_PROVIDER_APPROVED_KIND, type ReviewerFailure, type ReviewerSelection } from '../review/select.ts';
+import { provisionalChoices } from '../inquisition/provisional.ts';
 import { listLedger, listQuestions } from '../inquisition/store.ts';
 import { summarizeUsage, usageByRole } from '../routing/usage.ts';
 import { BudgetLedger, grantNote, spendBreakdown } from '../scheduling/budget.ts';
@@ -394,6 +395,7 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
         const evaluated = evaluatedAssumptions.get(a.id);
         return evaluated && evaluated.statement === a.statement ? { id: a.id, statement: a.statement, status: evaluated.status, reason: evaluated.reason } : { id: a.id, statement: a.statement, status: a.status };
       }),
+      ...provisionalChoices(db, run.id).map(d => ({ id: d.id, statement: d.statement, status: d.status === 'withdrawn' ? 'withdrawn' : d.answer === null ? 'needs-decision' : d.changed ? 'rejected' : 'supported' })),
       ...listLedger(db, run.id).map((l) => ({ id: l.id, statement: l.claim, status: l.status })),
     ],
     practices: (contract?.practices ?? []).map((p) => ({ practice: p.practice, applicable: p.applicable, justification: p.justification })),

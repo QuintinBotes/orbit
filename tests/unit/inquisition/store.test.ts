@@ -32,7 +32,7 @@ const REC = { field: 'acceptance_criteria[AC-1].proof', old_value: ['a'], new_va
 
 describe('status vocabularies (exported for the knowledge extractor)', () => {
   it('are the spec values', () => {
-    expect(QUESTION_STATUSES).toEqual(['open', 'deferred', 'answered', 'withdrawn']);
+    expect(QUESTION_STATUSES).toEqual(['open', 'deferred', 'assumed', 'answered', 'withdrawn']);
     expect(LEDGER_STATUSES).toEqual(['unverified', 'supported', 'rejected', 'needs-decision']);
     expect(AMENDMENT_STATUSES).toEqual(['applied', 'pending-approval', 'rejected']);
     expect(HYPOTHESIS_STATUSES).toEqual(['proposed', 'testing', 'supported', 'eliminated', 'inconclusive']);

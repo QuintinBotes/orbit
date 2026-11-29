@@ -46,6 +46,7 @@ import { sameProviderApproval } from './review-approval.ts';
 import type { CredentialStatus } from '../../adapters/types.ts';
 import { findingLabel, listReviews, loadResolverState, markReviewInvalidated, persistResolution, recordReview } from '../../review/store.ts';
 import { EVIDENCE_CLASSIFICATION_CATEGORY, type IngestedReview, type ReviewRecord } from '../../review/types.ts';
+import { provisionalChoices } from '../../inquisition/provisional.ts';
 import { listAmendments, listLedger, listQuestions } from '../../inquisition/store.ts';
 import type { Trigger } from '../../inquisition/types.ts';
 import { machineAdmission, runWorktreeRoot, schedulerFor, type RunContext } from '../context.ts';
@@ -1864,7 +1865,7 @@ async function preparePacket(ctx: RunContext, cand: CandidateRecord, reviewDir: 
     baseRev: ctx.run.baseRevision!,
     repoRoot: ctx.run.repoRoot,
     evidenceReport: ev.report,
-    ledger: listLedger(ctx.db, ctx.run.id).map((l) => ({ id: l.id, claim: l.claim, source: l.source, confidence: l.confidence, status: l.status, ...(l.consequence ? { consequence_if_wrong: l.consequence } : {}), reversibility: l.reversibility, ...(l.experiment ? { validation_experiment: l.experiment } : {}) })),
+    ledger: [...provisionalChoices(ctx.db, ctx.run.id).map(d => ({ id: d.id, claim: d.statement, source: d.answer === null ? 'provisional default' : 'owner decision', status: d.answer === null ? 'unverified' as const : 'supported' as const })), ...listLedger(ctx.db, ctx.run.id).map((l) => ({ id: l.id, claim: l.claim, source: l.source, confidence: l.confidence, status: l.status, ...(l.consequence ? { consequence_if_wrong: l.consequence } : {}), reversibility: l.reversibility, ...(l.experiment ? { validation_experiment: l.experiment } : {}) }))],
     questions: listQuestions(ctx.db, ctx.run.id, { status: 'open' }).map((q) => q.question),
     provider,
     instructionFiles: partnerInstructionFiles(ctx, cand),

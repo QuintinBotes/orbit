@@ -113,6 +113,8 @@ export interface PlannedQuestion {
   ambiguityId: string;
   question: InquisitorQuestion;
   classification: QuestionClassification;
+  /** The structured ambiguity and its default both attest to a reversible choice. */
+  provisional?: boolean;
   /** Criteria this question blocks while open. */
   blocks: string[];
 }
@@ -263,9 +265,16 @@ export function resolveAmbiguities(input: ResolveInput): ResolutionPlan {
       if (draft) blocks = [...new Set([...affects, ...affectedCriteria(contract, draft.affected_work)])];
       // A material ambiguity that names no criterion could touch any of them.
       if (blocks.length === 0) blocks = [...allIds];
+      if (draft && check.valid) {
+        const classification = classifyQuestion(draft, { contract });
+        const provisional = policy.ambiguity.resolve_reversible_choices && a.kind === 'product-semantics' &&
+          a.reversibility === 'reversible' && cls.reasons.length === 1 && classification.material && classification.reversible;
+        questions.push({ ambiguityId: a.id, question: draft, classification, blocks, provisional });
+        if (provisional) continue;
+      } else {
+        rejected.push({ ambiguityId: a.id, problems: check.problems, blocks });
+      }
       blocks.forEach((b) => seedBlocked.add(b));
-      if (draft && check.valid) questions.push({ ambiguityId: a.id, question: draft, classification: classifyQuestion(draft, { contract }), blocks });
-      else rejected.push({ ambiguityId: a.id, problems: check.problems, blocks });
       continue;
     }
 

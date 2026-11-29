@@ -208,7 +208,7 @@ export interface InquisitorQuestion {
   options: { label: string; description: string; consequences: string }[];
   recommendation: string;
   recommendation_reason: string;
-  safe_default: { exists: boolean; option: string | null; reason: string };
+  safe_default: { exists: boolean; option: string | null; reason: string; reversible?: boolean };
   material: boolean;
   affected_work: string[];
   unblocked_work: string[];

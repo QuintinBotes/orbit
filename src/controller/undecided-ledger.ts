@@ -130,7 +130,7 @@ function ask(ctx: RunContext, entries: readonly LedgerRecord[]): QuestionRecord 
  * Before `stage` (delivery, success): settle each open needs-decision entry a person decided, and block with a question
  * for the rest, naming each. Null when none is left open.
  */
-export async function blockOnUndecidedLedger(ctx: RunContext, stage: string): Promise<StepResult | null> {
+export async function blockOnUndecidedLedger(ctx: RunContext, stage: string, defaults: readonly { id: string; statement: string }[] = []): Promise<StepResult | null> {
   const open = listLedger(ctx.db, ctx.run.id, { status: 'needs-decision' });
   if (open.length === 0) return null;
   const records = askedRecords(ctx);
@@ -175,9 +175,11 @@ export async function blockOnUndecidedLedger(ctx: RunContext, stage: string): Pr
     ...(q ? [`question ${q.id} asks a person to decide ${unasked.map((e) => claim(e.id)).join('; ')}`] : []),
     ...[...waiting.values()].map((w) => `${w.ids.map(claim).join('; ')} ${w.ids.length === 1 ? 'waits' : 'wait'} for question ${w.q.id} (${w.q.question.slice(0, 160)})`),
   ];
-  const answers = [...(q ? [`orbit decide ${ctx.run.id} ${q.id} ${ACCEPT_LEDGER_DECISIONS} (or ${DECLINE_LEDGER_DECISIONS})`] : []), ...[...waiting.keys()].map((id) => `orbit decide ${ctx.run.id} ${id} <answer>`)];
+  const otherDefaults = defaults.filter(d => !waiting.has(d.id));
+  parts.push(...otherDefaults.map(d => `${d.id}: ${d.statement}`));
+  const answers = [...otherDefaults.map(d => `orbit decide ${ctx.run.id} ${d.id} <answer>`), ...(q ? [`orbit decide ${ctx.run.id} ${q.id} ${ACCEPT_LEDGER_DECISIONS} (or ${DECLINE_LEDGER_DECISIONS})`] : []), ...[...waiting.keys()].map((id) => `orbit decide ${ctx.run.id} ${id} <answer>`)];
   const n = left.length;
   return finishRun(ctx, 'BLOCKED', `${n} ${entries(n)} recorded during the run ${n === 1 ? 'waits' : 'wait'} for a person before ${stage}: ${parts.join('; ')}. Answer with ${answers.join(' and ')}, then orbit resume ${ctx.run.id}.`, {
-    outcome: { ledger_entries: left.map((e) => e.id), questions: [...(q ? [q.id] : []), ...waiting.keys()] },
+    outcome: { ledger_entries: left.map((e) => e.id), questions: [...(q ? [q.id] : []), ...waiting.keys(), ...otherDefaults.map(d => d.id)], ...(defaults.length ? { provisional_choices: defaults } : {}) },
   });
 }

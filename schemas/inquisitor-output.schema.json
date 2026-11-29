@@ -408,6 +408,21 @@
       "type": "string"
     },
     "questionSafeDefault": {
+      "anyOf": [
+        { "$ref": "#/$defs/legacySafeDefault" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["exists", "option", "reason", "reversible"],
+          "properties": {
+            "exists": { "type": "boolean" },
+            "option": { "type": ["string", "null"], "pattern": "^[A-Z]$" },
+            "reason": { "type": "string" },
+            "reversible": { "type": "boolean", "description": "True only when the proposed option can be undone before delivery. Explain how in reason." }
+          }
+        }
+      ]
+    },
+    "legacySafeDefault": {
       "type": "object",
       "additionalProperties": false,
       "required": [

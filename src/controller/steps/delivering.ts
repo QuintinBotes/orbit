@@ -8,6 +8,7 @@
  * no external action: the reviewed candidate commit is left on a local
  * `orbit/<run>` branch and the run succeeds once the completion gate holds.
  */
+import { confirmOwnerDefaults } from './confirm-owner-defaults.ts';
 import { listWorkers } from '../../storage/workers.ts';
 import { orbitVersionOf } from '../run-store.ts';
 import { join } from 'node:path';
@@ -54,6 +55,8 @@ export async function deliveringStep(ctx: RunContext): Promise<StepResult> {
     return move(ctx, 'VERIFYING', `delivery refused: ${!ev ? 'no live evidence' : !review ? 'no approving review of this tree' : 'the evidence is stale'}; verifying again`);
   }
   // Nothing is delivered while a criterion waits for a person's decision, or while a choice only a person may make is open.
+  const confirmation = await confirmOwnerDefaults(ctx, cand);
+  if (confirmation) return confirmation;
   const waiting = await blockOnOpenQuestions(ctx, 'delivery');
   if (waiting) return waiting;
   const undecided = await blockOnUndecidedLedger(ctx, 'delivery');

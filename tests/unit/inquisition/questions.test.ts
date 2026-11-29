@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { isOrbitError } from '../../../src/core/errors.ts';
 import { getDecision, readDecisionsMirror } from '../../../src/storage/decisions.ts';
 import { ANSWER_DECISION_KIND, orderQuestions, answerQuestion, classifyQuestion, criteriaBlockedByQuestions, isHumanActor, openQuestions, persistQuestion, validateQuestion } from '../../../src/inquisition/questions.ts';
+import { provisionalChoices } from '../../../src/inquisition/provisional.ts';
 import { getQuestion, listQuestions } from '../../../src/inquisition/store.ts';
 import { RUN, goodQuestion, setup, type Env } from './helpers.ts';
 
@@ -137,6 +138,35 @@ describe('classifyQuestion: material vs reversible', () => {
 });
 
 describe('persistQuestion', () => {
+  it('promotes a tentative question with changed consequences and remembers the original default', () => {
+    env = setup();
+    const { db, clock, runDir } = env;
+    const defaultChoice = { exists: true, option: 'current page', reason: 'The local serializer can be replaced before delivery.', reversible: true };
+    const q = goodQuestion({ safe_default: defaultChoice });
+    const save = (draft: typeof q) => persistQuestion(db, RUN, 'clarify', draft, clock, { allowProvisional: true }).question;
+    const first = save(q);
+    expect(first.status).toBe('assumed');
+    expect(save(q).id).toBe(first.id);
+    expect(openQuestions(db, RUN)).toEqual([]);
+    const options = q.options.map(o => ({ ...o, consequences: 'The export has a new retention policy.' }));
+    const now = save({ ...q, options });
+    expect(now).toMatchObject({ id: first.id, status: 'open', options });
+    answerQuestion(db, runDir, now.id, 'current page', 'owner', clock);
+    expect(provisionalChoices(db, RUN)[0]).toMatchObject({ changed: true, used: first.options[1]!.description });
+  });
+
+  it('requires explicit reversibility and keeps scope, irreversible effects and financial decisions blocking', () => {
+    const safe = { exists: true, option: 'Current page', reason: 'The local expression can be rewritten before delivery.' };
+    const base = goodQuestion({ safe_default: { ...safe, reversible: true } });
+    expect(classifyQuestion(base)).toMatchObject({ material: true, reversible: true });
+    for (const q of [
+      { ...base, safe_default: safe }, { ...base, safe_default: { ...safe, reversible: false } },
+      goodQuestion({ ...base, changes: ['scope'] }), goodQuestion({ ...base, changes: ['authority'] }),
+      { ...base, evidence: ['The change permanently removes a row.'] }, { ...base, evidence: ['The choice sets a spend cap.'] },
+      { ...base, safe_default: { exists: false, option: null, reason: 'An owner must choose.', reversible: true } },
+    ]) expect(classifyQuestion(q)).toMatchObject({ material: true, reversible: false });
+  });
+
   it('stores a valid question with its classification', () => {
     env = setup();
     const { question, created, classification } = persistQuestion(env.db, RUN, 'clarify', goodQuestion(), env.clock, { contract: env.contract });

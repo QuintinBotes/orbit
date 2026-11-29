@@ -18,6 +18,7 @@ export function applyInterviewAnswers(db: OrbitDb, runId: string, runDir: string
     SELECT q.id AS question_id, d.id AS decision_id FROM questions q
     JOIN decisions d ON d.run_id = q.run_id AND d.id = 'dec-answer-' || q.id AND d.kind = ?
     WHERE q.run_id = ? AND q.status = 'answered' AND json_extract(q.affected_json, '$.key') IS NOT NULL
+      AND COALESCE(json_extract(q.safe_default, '$.provisional'), 0) = 0
       AND NOT EXISTS (SELECT 1 FROM amendments a WHERE a.run_id = q.run_id AND a.approved_by = d.id AND a.status = 'applied')
     ORDER BY q.answered_at, q.rowid`, ANSWER_DECISION_KIND, runId);
   if (!pending().length) return null;
