@@ -254,6 +254,9 @@ export async function main(argv: readonly string[], overrides: Partial<CliContex
       ctx.io.out(commandHelp(found.def));
       return EXIT.OK;
     }
+    if (inWorker(ctx.env) && found.def.name === 'stats' && args.bool('refresh-deliveries')) {
+      throw new OrbitError('POLICY_DENIED', 'Refreshing delivery outcomes is refused inside a worker');
+    }
     return await found.def.run(args, ctx);
   } catch (err) {
     return report(ctx, argv, err);

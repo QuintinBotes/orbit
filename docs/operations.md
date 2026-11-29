@@ -511,6 +511,13 @@ change, say) are listed once under that reason.
 
 ### stats and gc
 
+`orbit stats --refresh-deliveries` reads GitHub for PRs delivered by runs that **ended** in the requested window. Plain `orbit stats` shows the last observation. The service also refreshes with its scoped GitHub token, at most once per day per PR. Manual refresh uses your GitHub CLI login or token with read access to the PR, issues timeline and commits. Orbit contacts the repository in the delivery receipt. Local-only runs appear as `not-measured`; unreadable GitHub histories appear as `unknown` with a reason code.
+
+The delivery section groups counts by Orbit version and by distinct implementation route. A run using two routes contributes to both route groups and once to the overall total. Merge rate divides all merges (including subsequently reverted ones) by merges plus unmerged closures. The edited and reverted shares use all merges as their denominator. A missing denominator is `null` in JSON.
+
+Orbit checks the final PR head against the delivered commit, follows standard revert trailers on the merged base and checks linked, merged GitHub revert PRs. On a revert the refresh prints a local JSON draft under `.orbit/runs/retro-drafts/`. Review the draft before copying its record into the scorecard ledger. Refreshing never updates that ledger or changes model routing.
+
+
 `orbit stats` prints success rate, cost, token and cache use, the pass rate and
 cost per accepted task of each route, repair loops and
 time to green for this repository, read-only. It also says why runs ended: a

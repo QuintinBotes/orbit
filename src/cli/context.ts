@@ -36,6 +36,8 @@ export interface SignalSource {
 }
 
 export interface CliSeams {
+  /** The read-only GitHub observer used by stats and the service. */
+  deliveryReader?: ReturnType<typeof import('../observability/deliveries.ts').githubDeliveryReader>;
   /** Runs launchctl/systemctl; tests replace it so nothing is ever loaded into the real service manager. */
   serviceRunner?: CommandRunner;
   /** How long `service uninstall` waits for the service manager to let go of the job; tests shorten it. */

@@ -457,4 +457,15 @@ export const MIGRATIONS: readonly string[] = [
     digest     TEXT
   ) STRICT;
   `,
+  /* 11: observed post-delivery facts, independent of route learning (#307) */ `
+  CREATE TABLE delivery_outcomes (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN ('open','merged-as-delivered','merged-after-edits','closed-unmerged','reverted','unknown')),
+    head_sha TEXT, merge_sha TEXT, added_commits INTEGER, edited INTEGER, revert_sha TEXT,
+    reason TEXT, observed_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE delivery_refreshes (
+    pr_url TEXT PRIMARY KEY, started_at INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];

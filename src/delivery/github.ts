@@ -17,6 +17,7 @@
  *    retried; rate limits and server errors throw PROVIDER_TRANSIENT, with
  *    `details.retryAfterMs` when the server said how long to wait.
  */
+import { observePull, stablePatchId, type DeliveredPull, type DeliveryObservation } from './history.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import type { ExecResult } from '../core/exec.ts';
@@ -548,6 +549,19 @@ export class GhCliClient implements GitHubClient {
     if (res.timedOut) throw new OrbitError('PROVIDER_TRANSIENT', `gh ${what} timed out`);
     if (res.exitCode !== 0) throw classifyGhFailure(what, res.exitCode, `${res.stderr}\n${res.stdout}`);
     return res.stdout;
+  }
+
+  async observeDelivery(delivery: DeliveredPull): Promise<DeliveryObservation> {
+    const repository = 'repos/' + this.opts.repo + '/';
+    const [owner, name] = this.opts.repo.split('/');
+    const query = 'query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){commits(first:100,after:$endCursor){nodes{commit{oid}} pageInfo{hasNextPage endCursor}}}}}';
+    return observePull(this.opts.repo, delivery, await this.getMergeState(delivery.number), (path, jq, paginate) =>
+      this.ok('delivery history', ['api', repository + path, ...(paginate ? ['--paginate'] : []), '--jq', jq]), {
+      patchId: async sha => stablePatchId(await this.ok('delivery patch', ['api', repository + 'commits/' + sha, '-H', 'Accept: application/vnd.github.diff'])),
+      finalCommits: async () => (await this.ok('pull request commits', ['api', 'graphql', '--paginate', '-f', 'query=' + query,
+        '-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'pr=' + delivery.number, '--jq',
+        '.data.repository.pullRequest.commits.nodes[].commit.oid'])).trim().split(/\s+/),
+    });
   }
 
   async findPullRequest(head: string): Promise<PullRequestInfo | null> {

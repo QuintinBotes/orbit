@@ -1,3 +1,4 @@
+import { deliveryMetrics } from './deliveries.ts';
 /**
  * Spec section 16 metrics, computed from the durable records of the runs
  * created inside a time window: verified pass rate, false-pass rate from
@@ -80,6 +81,7 @@ export interface VersionMetrics {
 }
 
 export interface Metrics {
+  deliveries: ReturnType<typeof deliveryMetrics>;
   window: { from: number | null; to: number | null; orbit_version: string | null };
   /**
    * `verified_undelivered`: BLOCKED runs that ran out while holding a candidate that passed verification, which a person
@@ -232,6 +234,7 @@ export function metricsFor(db: OrbitDb, window: MetricsWindow = {}): Metrics {
 
   return {
     window: { from, to, orbit_version: orbitVersion },
+    deliveries: deliveryMetrics(db, window),
     runs: { total: runRows.length, finished: finished.length, accepted: accepted.length, verified_undelivered: runRows.filter((r) => r.verified === 1).length, by_state: byState },
     failure_classes: classes,
     by_version: versions,
