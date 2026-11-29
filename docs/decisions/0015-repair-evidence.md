@@ -137,3 +137,10 @@ and nothing that could close the finding (#156, #144 D3). The maintainer decided
 This is the one place where something other than an exit status clears a blocking finding. It is bounded: one
 independent session per finding, which has the finding by id and the candidate's evidence, can only drop that
 finding, and never stands in for the review of the tree that the gate and the completion gate require.
+
+
+## One replan after a stalled repair (#268)
+
+When the next step would exhaust a run for repeated non-progress, the controller can spend one planning session on a different repair approach. The transition into planning records which attempt stalled and remains the run’s count across restarts. The planner reads the candidate, the frozen contract, the failures and the eliminated hypotheses. Only ordered changes tied to existing criterion IDs and permitted files enter the repair brief. The earlier plan, contract, budget counters and review requirements stay in force.
+
+An open material decision or a verified candidate that the owner can take still follows its existing path. The closing reserve is held. A second stall or an exhausted attempt allowance ends the repair loop.

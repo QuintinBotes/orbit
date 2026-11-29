@@ -26,12 +26,15 @@ import { assertContract, decide, move, note, safePoint, type StepResult } from '
 import { amendBaseline } from './baseline-amendment.ts';
 import { holdForPlan } from './plan-approval.ts';
 import { storedPlan } from './contracting.ts';
+import { replanRequest, replanStep } from './replan.ts';
 
 const SECURITY_WORDS = /\b(secur\w*|auth\w*|permission\w*|privacy|secret\w*|credential\w*|token\w*|tenant\w*|injection|billing|payment\w*)\b/i;
 
 export async function planningStep(ctx: RunContext): Promise<StepResult> {
   const stop = await safePoint(ctx);
   if (stop) return stop;
+  const request = replanRequest(ctx);
+  if (request) return replanStep(ctx, request);
   // A person may have approved a baseline exception before the run had a contract (`orbit decide` during PREFLIGHT or
   // CONTRACTING); it is applied now, so planning, difficulty and every later step see the contract that carries it.
   const exceptions = applyBaselineExceptionAnswers({ db: ctx.db, clock: ctx.clock, runId: ctx.run.id, runDir: ctx.runDir }, { snapshot: ctx.snapshot });

@@ -43,6 +43,7 @@ import { progressSince } from '../inquisition/repair.ts';
 import { runWorktreeRoot, type RunContext } from './context.ts';
 import { attemptHistory } from './steps/diagnosing.ts';
 import { assertContract, decide, finishRun, MAX_REGENERATIONS, move, policySummary, progress, WAIT, type StepResult } from './steps/common.ts';
+import { replanOrExhaust } from './steps/replan.ts';
 import { briefPath, currentAttempt, type StoredBrief } from './steps/implementing.ts';
 import { obtain } from './steps/obtain.ts';
 import { recordedReviewer, reviewEffort } from './steps/reviewing.ts';
@@ -474,7 +475,7 @@ async function repair(ctx: RunContext, cand: CandidateRecord, result: ProofResul
   // the same brief. (A repair recorded for the next attempt and not yet started is this step's own, met again.)
   const last = proofRepairs(ctx).at(-1);
   if (last && last.attempt < next && last.fingerprint === fingerprint) {
-    return finishRun(ctx, 'EXHAUSTED', clipAtWord(`non-progress: the repair of tree ${last.tree_hash.slice(0, 12)} left the same proof results open on tree ${cand.treeHash.slice(0, 12)}: ${open}`, 2000), { outcome });
+    return replanOrExhaust(ctx, clipAtWord(`non-progress: the repair of tree ${last.tree_hash.slice(0, 12)} left the same proof results open on tree ${cand.treeHash.slice(0, 12)}: ${open}`, 2000), outcome);
   }
   const att = ledger.state('implementation_attempts');
   if (att.used >= att.hard_cap) return finishRun(ctx, 'EXHAUSTED', clipAtWord(`implementation attempts hard cap reached (${att.used} of ${att.hard_cap}) with the candidate not done: ${open}`, 2000), { data: { counter: 'implementation_attempts' }, outcome });

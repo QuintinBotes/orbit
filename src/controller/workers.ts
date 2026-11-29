@@ -994,6 +994,14 @@ export function recordSpendCap(ctx: RunContext, purpose: string, capUsd: number,
   ctx.db.tx(() => appendEvent(ctx.db, ctx.run.id, 'worker.spend-cap', ctx.ownerId, { purpose, cap_usd: capUsd, worst_case_usd: worstCaseUsd }, ctx.clock.now()));
 }
 
+/** The provider cap admitted for this purpose, including after a controller restart. */
+export function recordedSpendCap(ctx: RunContext, purpose: string): number | null {
+  return ctx.db.get<{ cap: number }>(
+    "SELECT json_extract(data_json, '$.cap_usd') AS cap FROM events WHERE run_id = ? AND type = 'worker.spend-cap' AND json_extract(data_json, '$.purpose') = ? ORDER BY id DESC LIMIT 1",
+    ctx.run.id, purpose,
+  )?.cap ?? null;
+}
+
 function spendCapOf(ctx: RunContext, workerId: string): { ceilingUsd: number } | null {
   const w = ctx.db.get<{ purpose: string | null }>('SELECT purpose FROM workers WHERE id = ?', workerId);
   if (!w?.purpose) return null;
