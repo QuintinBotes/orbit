@@ -451,7 +451,11 @@ describe('role-specific shape', () => {
     expect((p.options as Node).minItems).toBe(2);
     expect(Object.keys((((p.options as Node).items as Node).properties as Node))).toContain('consequences');
     expect(p.recommendation).toBeDefined();
-    expect(Object.keys((p.safe_default as Node).properties as Node).sort()).toEqual(['exists', 'option', 'reason']);
+    const variants = (p.safe_default as Node).anyOf as Node[];
+    const legacy = defs[String(variants[0]!.$ref).split('/').at(-1)!] as Node;
+    expect(Object.keys(legacy.properties as Node).sort()).toEqual(['exists', 'option', 'reason']);
+    expect(Object.keys(variants[1]!.properties as Node).sort()).toEqual(['exists', 'option', 'reason', 'reversible']);
+    expect(variants[1]!.required).toContain('reversible');
     expect((p.affected_work as Node).minItems).toBe(1);
     expect(p.unblocked_work).toBeDefined();
   });
