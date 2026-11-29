@@ -59,6 +59,7 @@ import { listActiveWorkers, type WorkerRecord } from '../../storage/workers.ts';
 import { stopWorker } from '../../recovery/reconcile.ts';
 import { recordSpendCap, sessionSpendCap, stopAndSettle, workersFor, capFundsOneSession } from '../workers.ts';
 import { runningUnits } from './implementing.ts';
+import { replanOrExhaust } from './replan.ts';
 import { obtain } from './obtain.ts';
 import { checkEnvironment, IMPLEMENTER_PROVIDER, recordGate } from './preflight.ts';
 import { attemptCandidateId, briefPath, currentAttempt, type StoredBrief } from './implementing.ts';
@@ -649,7 +650,7 @@ async function resolveAndDecide(ctx: RunContext, cand: CandidateRecord): Promise
       const blocked = await blockOnOpenQuestions(ctx, 'another review repair', { detail: `non-progress: ${stalled.reason}.`, outcome });
       if (blocked) return blocked;
       decide(ctx, { id: `dec-${ctx.run.id}-non-progress-review-${currentAttempt(ctx)}`, kind: 'repair.non-progress', summary: stalled.reason, data: stalled });
-      return finishRun(ctx, 'EXHAUSTED', clipAtWord(`non-progress: ${stalled.reason}; open findings: ${describeFindings(ctx, toRepair)}`, 2000), { outcome });
+      return replanOrExhaust(ctx, clipAtWord(`non-progress: ${stalled.reason}; open findings: ${describeFindings(ctx, toRepair)}`, 2000), outcome);
     }
     // Only a disagreement, or a finding about material semantics nobody may guess, needs the Inquisition first;
     // a claim it has already inquired into on this tree goes to its discriminating test instead of back to it.

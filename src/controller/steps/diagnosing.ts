@@ -34,6 +34,7 @@ import { describeLargestChanges, implementationScopeGate, safePath } from '../ga
 import { filesOfRevision, listPaths, neededPaths, restoreToBase, type NeededPath } from '../repair.ts';
 import { advisoryBlockFor } from '../knowledge-hooks.ts';
 import { assertContract, blockOnOpenQuestions, decide, finishRun, MAX_REGENERATIONS, move, partnerImplemented, policySummary, repoInstructions, safePoint, workerLimitCause, type StepResult } from './common.ts';
+import { replanOrExhaust } from './replan.ts';
 import { obtain } from './obtain.ts';
 import { ATTEMPT_EVENT, attemptCandidateId, briefPath, currentAttempt, WORKER_ENDED_EVENT, type StoredBrief } from './implementing.ts';
 import { pendingTrigger } from './verifying.ts';
@@ -63,7 +64,18 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
   if (rewrote !== null) return blockOnScope(ctx, cand, outside, rewrote, `Orbit restored these paths before attempt ${rewrote}, and the attempt wrote them again (with a different tree, so the run cannot end on a repeated tree)`, { reason: 'the out-of-scope paths restored before the attempt were written again' });
   if (stalled && cand.scope && !cand.scope.within_size_limits) return blockOnSize(ctx, cand, cand.scope, stalled);
 
-  // 1. Repeated non-progress ends the loop; more attempts, tokens or lines would not change it.
+  async function restoreOutsideScope(): Promise<void> {
+    // The next attempt, and any inquiry before it, starts from a worktree without the out-of-scope changes. The candidate
+    // keeps them, and running this again changes nothing. Coming back here after the Inquisition, the restore is done; an
+    // amendment there may have shrunk the set, and recording it again with other paths would conflict.
+    const restoreId = `dec-${ctx.run.id}-scope-restore-${next}`;
+    if (outside.length > 0 && !listDecisions(ctx.db, ctx.run.id, { kind: 'repair.scope-restore' }).some((d) => d.id === restoreId)) {
+      await restoreToBase({ repoRoot: ctx.run.repoRoot, worktree: ctx.run.worktreePath!, base: ctx.run.baseRevision!, paths: outside });
+      decide(ctx, { id: restoreId, kind: 'repair.scope-restore', summary: `restored to the base revision in the implementer's worktree before attempt ${next}: ${listPaths(outside, 10)}`, data: { attempt: next, candidate_id: cand!.id, base: ctx.run.baseRevision, paths: outside } });
+    }
+  }
+
+  // An unchanged repair approach ends here. One funded replan may still give the next attempt a different brief.
   const history = attemptHistory(ctx);
   const np = nonProgress(history, nonProgressThreshold(config.scheduler.repeated_failure_threshold));
   if (np.terminate) {
@@ -71,7 +83,7 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     // New tests that pass on the base revision under fail_before: required: a person decides, not the attempt count (ADR 0014).
     const asked = await askInsteadOfExhausting(ctx, cand, `non-progress: ${np.reason}`);
     if (asked) return asked;
-    return finishRun(ctx, 'EXHAUSTED', `non-progress: ${np.reason}`, { outcome: { non_progress: np } });
+    return replanOrExhaust(ctx, `non-progress: ${np.reason}`, { non_progress: np }, restoreOutsideScope);
   }
   // A repair that ended on a tree an earlier attempt produced, judged as it was then: the same evidence, diagnosis and
   // brief would follow, so no further attempt is dispatched on it (issue #32, ADR 0012), whatever the threshold says.
@@ -81,7 +93,7 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     const blocked = await blockOnOpenQuestions(ctx, 'another repair', { detail: `non-progress: ${stalled.decision.reason}.`, outcome });
     if (blocked) return blocked;
     decide(ctx, { id: `dec-${ctx.run.id}-non-progress-${next}`, kind: 'repair.non-progress', summary: stalled.decision.reason, data: { ...stalled.decision, attempt: stalled.attempt, same_tree_as: stalled.sameTreeAs, tree_hash: cand.treeHash, verdict: stalled.verdict, failing_checks: stalled.failingChecks } });
-    return finishRun(ctx, 'EXHAUSTED', `non-progress: ${stalled.decision.reason}`, { outcome });
+    return replanOrExhaust(ctx, `non-progress: ${stalled.decision.reason}`, outcome);
   }
 
   const allFailures = listFailures(ctx.db, ctx.run.id).filter((f) => f.candidateId === cand.id);
@@ -98,14 +110,7 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     return finishRun(ctx, 'EXHAUSTED', `implementation attempts hard cap reached (${att.used} of ${att.hard_cap}); the last failure was ${fingerprint}`, { outcome: { fingerprint } });
   }
 
-  // The next attempt, and any inquiry before it, starts from a worktree without the out-of-scope changes. The candidate
-  // keeps them, and running this again changes nothing. Coming back here after the Inquisition, the restore is done; an
-  // amendment there may have shrunk the set, and recording it again with other paths would conflict.
-  const restoreId = `dec-${ctx.run.id}-scope-restore-${next}`;
-  if (outside.length > 0 && !listDecisions(ctx.db, ctx.run.id, { kind: 'repair.scope-restore' }).some((d) => d.id === restoreId)) {
-    await restoreToBase({ repoRoot: ctx.run.repoRoot, worktree: ctx.run.worktreePath!, base: ctx.run.baseRevision!, paths: outside });
-    decide(ctx, { id: restoreId, kind: 'repair.scope-restore', summary: `restored to the base revision in the implementer's worktree before attempt ${next}: ${listPaths(outside, 10)}`, data: { attempt: next, candidate_id: cand.id, base: ctx.run.baseRevision, paths: outside } });
-  }
+  await restoreOutsideScope();
 
   // 2. Repeated equivalent failures go to the Inquisition before another repair (spec section 7 stop logic).
   const existing = readJsonIfExists<StoredBrief>(briefPath(ctx, next));
@@ -163,6 +168,9 @@ export async function diagnosingStep(ctx: RunContext): Promise<StepResult> {
     });
     if (!got.ok) return got.step;
     const { out, brief } = got.value;
+    for (const [index, h] of out.competing_hypotheses.entries()) {
+      if (h.status === 'ruled-out') decide(ctx, { id: `dec-${ctx.run.id}-ruled-out-${next}-${index}`, kind: 'repair.ruled-out', summary: h.statement.slice(0, 500), data: { statement: h.statement, evidence: h.refuting_evidence, fingerprint } });
+    }
     // 4. Every competing cause ruled out and none left to test: nothing authorized remains to try.
     if (out.competing_hypotheses.length > 0 && out.competing_hypotheses.every((h) => h.status === 'ruled-out')) {
       return finishRun(ctx, 'IMPOSSIBLE', `every hypothesis for ${fingerprint} was ruled out by evidence and no authorized experiment remains`, { outcome: { hypotheses: out.competing_hypotheses.map((h) => h.statement) } });

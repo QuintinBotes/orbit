@@ -321,6 +321,7 @@ scheduler:
     require_measurable_progress: true
     require_new_hypothesis: true
     preserve_final_verification_reserve: true
+  replan_on_stall: true
   repeated_failure_threshold: 2
   final_reserve_fraction: 0.2
 ```
@@ -401,6 +402,13 @@ still runs, and when it does not, the run ends `EXHAUSTED` after it. The other
 is the curator, which records what the run learned once the run has ended,
 whatever the outcome: it changes nothing in the candidate, runs only when the
 closing reserve can pay for it, and is capped at `knowledge.curator_budget_usd`.
+
+With `scheduler.replan_on_stall` enabled (the default), a run whose repairs
+stop making progress can return to planning once. The read-only planner sees
+the failed checks, failure fingerprints, and ruled-out hypotheses. Its ordered
+steps must fit the existing contract. The planner spends from the ordinary
+work budget and the repair uses a remaining implementation attempt. A second
+stall ends the repair loop. Set this option to `false` to stop at the first stall.
 
 Starting allowances must fit under `implementation_attempts`. One more attempt
 is granted only with measurable progress and a new, evidence-backed hypothesis,

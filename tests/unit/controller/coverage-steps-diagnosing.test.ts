@@ -8,6 +8,7 @@ import { listDecisions } from '../../../src/storage/decisions.ts';
 import { insertQuestion, listHypotheses } from '../../../src/inquisition/store.ts';
 import { getRun, requestCancel } from '../../../src/controller/run-store.ts';
 import { attemptHistory, diagnosingStep, localizedFault, raisesTimeout, sessionEndPromptLines, timeoutContext, timeoutPromptLines, withTimeoutHypothesis } from '../../../src/controller/steps/diagnosing.ts';
+import { step } from '../../../src/controller/steps/index.ts';
 import { briefPath } from '../../../src/controller/steps/implementing.ts';
 import { DIAGNOSIS } from '../../integration/controller/harness.ts';
 import { addCandidate, addEvidence, cleanScope, giveRepository, initLedger, makeUnitLab, okResult, scriptedAdapter, setContract, validateModels, type ScriptedAdapter, type UnitLab } from './coverage-helpers.ts';
@@ -114,7 +115,7 @@ describe('preconditions and stops', () => {
   });
 
   it('ends EXHAUSTED on repeated attempts that made no progress, recording the decision', async () => {
-    await setup({ failure: 'none' });
+    await setup({ tweak: c => { c.scheduler.replan_on_stall = false; }, failure: 'none' });
     for (const k of [2, 3, 4, 5]) addAttempt(k);
     lab.db.run("UPDATE runs SET state = 'DIAGNOSING' WHERE id = ?", lab.runId);
     await run();
@@ -137,8 +138,19 @@ describe('a repair that ends on a tree an earlier attempt produced, judged as it
     return out;
   }
 
+  it.each(['cost_usd', 'wall_ms'])('stops before starting a planner when the %s left before the closing reserve cannot fund a session', async counter => {
+    const { adapter } = await judgedTwice();
+    await run();
+    expect(state()).toBe('PLANNING');
+    lab.db.run('UPDATE budget_counters SET used = hard_cap * 0.79999 WHERE run_id = ? AND counter = ?', lab.runId, counter);
+    await step(lab.deps, lab.runId, new AbortController().signal);
+    expect(state()).toBe('EXHAUSTED');
+    expect(getRun(lab.db, lab.runId).outcomeReason).toContain('Repair planner');
+    expect(adapter.specs).toHaveLength(0);
+  });
+
   it('ends EXHAUSTED before any diagnosis is asked for, with the attempt, the tree and the failing checks', async () => {
-    const { cand, adapter } = await judgedTwice();
+    const { cand, adapter } = await judgedTwice({ tweak: c => { c.scheduler.replan_on_stall = false; } });
     await run();
     expect(state()).toBe('EXHAUSTED');
     expect(adapter.specs).toHaveLength(0);
@@ -147,7 +159,7 @@ describe('a repair that ends on a tree an earlier attempt produced, judged as it
   });
 
   it('a tree that undid a later attempt (attempt 3 back to attempt 1\'s tree) stops the same way', async () => {
-    const { cand } = await setup();
+    const { cand } = await setup({ tweak: c => { c.scheduler.replan_on_stall = false; } });
     addEvidence(lab, cand, FAILING);
     addAttempt(2);
     lab.db.run("INSERT INTO events (run_id, ts, type, actor, data_json) VALUES (?, ?, 'implementation.attempt', 'x', ?)", lab.runId, lab.clock.now(), JSON.stringify({ attempt: 3 }));
@@ -225,7 +237,7 @@ describe('a repair that ends on a tree an earlier attempt produced, judged as it
   });
 
   it('a session of an earlier attempt that stopped early does not excuse the latest attempt', async () => {
-    const out = await setup();
+    const out = await setup({ tweak: c => { c.scheduler.replan_on_stall = false; } });
     lab.db.run("INSERT INTO events (run_id, ts, type, actor, data_json) VALUES (?, ?, 'implementation.worker-ended', 'x', ?)", lab.runId, lab.clock.now(), JSON.stringify({ attempt: 1, status: 'timeout', error: null }));
     addEvidence(lab, out.cand, FAILING);
     lab.db.run("INSERT INTO events (run_id, ts, type, actor, data_json) VALUES (?, ?, 'implementation.attempt', 'x', ?)", lab.runId, lab.clock.now(), JSON.stringify({ attempt: 2 }));

@@ -478,7 +478,20 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     },
   },
   {
+    id: 'replan-stalled-repair',
+    issue: 268,
+    title: 'a funded run replans a stalled repair once and delivers the corrected candidate',
+    tweak(c) { c.scheduler.initial_allowances = { simple_attempts: 4, medium_attempts: 4, complex_attempts: 4 }; },
+    roles: {
+      planner: [planner(), planner({ criteria: [{ ...TEXT_CRITERION, key: 'AC-1', changes: [['src/server.ts', 'Restore status 404 before rechecking the response text']] }] })],
+      implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([]), implementer([SRC_FIX_REGRESSION])],
+      verifier: [REGRESSION_DIAGNOSIS],
+    },
+    expect: { state: 'SUCCEEDED', attempts: 3, decisions: ['repair.non-progress', 'repair.replanned'] },
+  },
+  {
     id: 'judged-tree-not-repaired-again',
+    tweak(c) { c.scheduler.replan_on_stall = false; },
     issue: 32,
     title: 'a repair that returns a tree an earlier attempt produced, judged the same, ends the run instead of dispatching another attempt on it',
     roles: { implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([])], verifier: [REGRESSION_DIAGNOSIS] },

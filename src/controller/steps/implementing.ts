@@ -40,7 +40,7 @@ import { budgetAdmission } from '../../scheduling/scheduler.ts';
 import type { DifficultyClass, WorkUnit } from '../../scheduling/types.ts';
 import { CANDIDATE_EVENT, machineAdmission, schedulerFor, type RunContext } from '../context.ts';
 import { blockingQuestions } from '../gates.ts';
-import { ensureWorker, raiseOutputCap, recordedTurnCap, recordSpendCap, routeFor, sessionSpendCap, unfundedSessionReason, capFundsOneSession, type RouteChoice } from '../workers.ts';
+import { ensureWorker, raiseOutputCap, recordedSpendCap, recordedTurnCap, recordSpendCap, routeFor, sessionSpendCap, unfundedSessionReason, capFundsOneSession, type RouteChoice } from '../workers.ts';
 import { attemptRouteDecision, skippedPartners, skipPartner } from '../route-outcome.ts';
 import { recordedUnits, recordUnits, runParallelUnits, serializedUnits, splitAttempt } from '../parallel-writers.ts';
 import type { WorkUnitPlan } from '../../scheduling/work-units.ts';
@@ -56,7 +56,7 @@ export const WORKER_ENDED_EVENT = 'implementation.worker-ended';
 /** A repair brief waiting for an attempt, as DIAGNOSING, REVIEWING or AWAITING_CI wrote it. */
 export interface StoredBrief {
   attempt: number;
-  source: 'diagnosis' | 'review' | 'ci' | 'scope' | 'proof' | 'failures';
+  source: 'replan' | 'diagnosis' | 'review' | 'ci' | 'scope' | 'proof' | 'failures';
   fingerprint: string | null;
   brief: object;
   /** Paths of evidence the brief cites, relative to the run directory. */
@@ -469,8 +469,8 @@ async function snapshot(ctx: RunContext, n: number, workerId: string): Promise<S
 
 /** The spend cap of a session: the one recorded for its purpose, else the attempt's. */
 function capOf(ctx: RunContext, n: number, purpose: string): number | null {
-  const own = ctx.db.get<{ cap: number | null }>("SELECT json_extract(data_json, '$.cap_usd') AS cap FROM events WHERE run_id = ? AND type = 'worker.spend-cap' AND json_extract(data_json, '$.purpose') = ? ORDER BY id DESC LIMIT 1", ctx.run.id, purpose);
-  if (typeof own?.cap === 'number') return own.cap;
+  const own = recordedSpendCap(ctx, purpose);
+  if (own !== null) return own;
   const row = ctx.db.get<{ cap: number | null }>("SELECT json_extract(data_json, '$.spend_cap_usd') AS cap FROM events WHERE run_id = ? AND type = ? AND json_extract(data_json, '$.attempt') = ? ORDER BY id DESC LIMIT 1", ctx.run.id, ATTEMPT_EVENT, n);
   return typeof row?.cap === 'number' ? row.cap : null;
 }

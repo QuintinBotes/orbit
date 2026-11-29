@@ -308,6 +308,7 @@ export interface OrbitConfig {
       require_new_hypothesis: boolean;
       preserve_final_verification_reserve: boolean;
     };
+    replan_on_stall?: boolean;
     repeated_failure_threshold: number;
     /** Share of cost and wall-time budgets held back for final verification, review and reporting. */
     final_reserve_fraction: number;
