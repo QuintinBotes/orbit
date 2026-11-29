@@ -184,6 +184,8 @@ export interface InquisitionResult {
   impactRegister: DecisionRecord | null;
   /** Open questions this inquiry created or found already open. */
   questions: QuestionRecord[];
+  /** Reversible choices being used now. The delivery gate opens them together for the owner. */
+  provisionalQuestions: QuestionRecord[];
   /** Questions too weak to ask, with why. They are not persisted; the criteria they touch stay blocked. */
   rejectedQuestions: { question: string; problems: string[] }[];
   ledger: LedgerRecord[];
@@ -1079,6 +1081,7 @@ export async function runInquisition(input: RunInquisitionInput): Promise<Inquis
       ctx.clock.now(),
     ),
   );
+  const savedQuestions = committed.questions.map(q => getQuestion(ctx.db, q.id));
   return {
     mode: trigger.mode,
     trigger,
@@ -1089,7 +1092,8 @@ export async function runInquisition(input: RunInquisitionInput): Promise<Inquis
     plan: { ...finalPlan, ...after },
     decisions: committed.decisions,
     impactRegister,
-    questions: committed.questions.map((q) => getQuestion(ctx.db, q.id)).filter((q) => q.status === 'open' || q.status === 'assumed'),
+    questions: savedQuestions.filter(q => q.status === 'open'),
+    provisionalQuestions: savedQuestions.filter(q => q.status === 'assumed'),
     rejectedQuestions: [...(absorbed?.rejectedQuestions ?? []).map(({ question, problems }) => ({ question, problems })), ...committed.rejectedQuestions],
     ledger: committed.ledger,
     experiments: allExperiments,

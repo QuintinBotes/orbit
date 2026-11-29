@@ -118,15 +118,14 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
   }).finally(account);
   const patch = hashObject(result.contract) !== hashObject(contract) ? { contractJson: JSON.stringify(result.contract), contractHash: hashObject(result.contract) } : undefined;
   // A needs-decision entry this inquiry derived went to a person with its questions; one it did not ask about is asked before success.
-  recordAskedLedger(ctx, trigger.key, result.ledger ?? [], result.questions ?? []);
+  recordAskedLedger(ctx, trigger.key, result.ledger ?? [], [...(result.questions ?? []), ...(result.provisionalQuestions ?? [])]);
   if (patch) atomicWriteJson(join(ctx.runDir, 'contract.json'), result.contract);
   const after = await safePoint(ctx);
   if (after) return after;
 
   if (result.disposition === 'ask' || result.disposition === 'block') {
-    const open = result.questions.filter(q => q.status === 'open');
-    const questions = open.map((q) => q.question);
-    return finishRun(ctx, 'BLOCKED', `${result.reason}${questions.length ? `; open questions: ${questions.slice(0, 5).join(' | ')}` : ''}`, { outcome: { inquiry: trigger.key, questions: open.map((q) => q.id), blocked_criteria: result.blockedCriteria } });
+    const questions = result.questions.map((q) => q.question);
+    return finishRun(ctx, 'BLOCKED', `${result.reason}${questions.length ? `; open questions: ${questions.slice(0, 5).join(' | ')}` : ''}`, { outcome: { inquiry: trigger.key, questions: result.questions.map((q) => q.id), blocked_criteria: result.blockedCriteria } });
   }
   if (result.rejectGreen && ctx.candidate) {
     // Green checks do not count as proof while this holds (scenario 5): the next attempt must strengthen the proof.
