@@ -35,6 +35,19 @@ describe('plugin manifest and components', () => {
     expect(r.status, r.stdout + r.stderr).toBe(0);
   });
 
+  it('ships a catalog icon accepted by the directory validator (#358)', () => {
+    const png = readFileSync(join(plugin, '.claude-plugin/icon.png'));
+    expect(png.subarray(0, 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
+    const width = png.readUInt32BE(16);
+    expect(png.readUInt32BE(20)).toBe(width);
+    expect(width).toBeGreaterThanOrEqual(512);
+    expect(width).toBeLessThanOrEqual(2048);
+    expect(png.length).toBeLessThan(2_000_000);
+    const validation = run('claude', ['plugin', 'validate', '--strict', plugin]);
+    expect(validation.status, validation.stdout + validation.stderr).toBe(0);
+    expect(validation.stdout + validation.stderr).not.toContain('ICON_MISSING');
+  });
+
   it('has no CLAUDE.md at the plugin root', () => {
     expect(existsSync(join(plugin, 'CLAUDE.md'))).toBe(false);
   });

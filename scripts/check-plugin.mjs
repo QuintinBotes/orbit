@@ -44,7 +44,7 @@ const DOCUMENTATION = new Set([
 
 /** Every file the payload may hold, as paths relative to plugin/. */
 const ALLOWED = [
-  /^\.claude-plugin\/plugin\.json$/,
+  /^\.claude-plugin\/(plugin\.json|icon\.png)$/,
   /^dist\/(orbit|srt-chromium-preload)\.mjs$/,
   /^hooks\/hooks\.json$/,
   /^hooks\/[a-z-]+\.mjs$/,
@@ -54,7 +54,7 @@ const ALLOWED = [
   /^package\.json$/,
   /^package-lock\.json$/,
 ];
-const REQUIRED = ['.claude-plugin/plugin.json', 'dist/orbit.mjs', 'dist/srt-chromium-preload.mjs', 'hooks/hooks.json', 'bin/orbit', 'package.json', 'package-lock.json', ...DOCUMENTATION];
+const REQUIRED = ['.claude-plugin/plugin.json', '.claude-plugin/icon.png', 'dist/orbit.mjs', 'dist/srt-chromium-preload.mjs', 'hooks/hooks.json', 'bin/orbit', 'package.json', 'package-lock.json', ...DOCUMENTATION];
 /** package.json keys the payload may use; anything else (devDependencies, scripts, overrides, ...) is a development concern. */
 const PACKAGE_KEYS = new Set(['name', 'version', 'private', 'description', 'license', 'type', 'engines', 'dependencies', 'overrides']);
 const DEP_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
@@ -184,7 +184,7 @@ export function payloadProblems(pluginDir = PLUGIN_DIR, opts = {}) {
   const problems = [];
 
   const files = payloadFiles(pluginDir);
-  for (const f of files) if (!DOCUMENTATION.has(f) && !ALLOWED.some((re) => re.test(f))) problems.push(`${f}: not part of the plugin payload (allowed: README.md, CHANGELOG.md, docs/, .claude-plugin/plugin.json, dist/, hooks/, skills/, agents/, bin/orbit, package.json, package-lock.json)`);
+  for (const f of files) if (!DOCUMENTATION.has(f) && !ALLOWED.some((re) => re.test(f))) problems.push(`${f}: not part of the plugin payload (allowed: README.md, CHANGELOG.md, docs/, .claude-plugin/plugin.json, .claude-plugin/icon.png, dist/, hooks/, skills/, agents/, bin/orbit, package.json, package-lock.json)`);
   for (const f of REQUIRED) if (!files.includes(f)) problems.push(`${f}: missing from the plugin payload`);
   const bin = join(pluginDir, 'bin', 'orbit');
   if (existsSync(bin) && (statSync(bin).mode & 0o111) === 0) problems.push('bin/orbit: not executable');

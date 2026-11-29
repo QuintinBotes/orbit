@@ -30,7 +30,7 @@ Claude Code's documented behaviour (plugins reference, 2026-10):
 ## Decision
 
 1. The plugin is the `plugin/` directory of the repository. It holds exactly:
-   `README.md`, `CHANGELOG.md`, `docs/`, `.claude-plugin/plugin.json`, `dist/`
+   `README.md`, `CHANGELOG.md`, `docs/`, `.claude-plugin/plugin.json`, `.claude-plugin/icon.png`, `dist/`
    (the bundle and the srt preload), `hooks/`, `skills/`, `agents/`,
    `bin/orbit`, and a `package.json` plus lockfile whose only dependency is
    `@anthropic-ai/sandbox-runtime`, pinned to the version the preload is
