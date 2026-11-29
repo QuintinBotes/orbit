@@ -8,6 +8,7 @@
 import { intakeDeliveryScenarios } from './intake-delivery-scenarios.ts';
 import type { FakeIssue } from '../intake/github.ts';
 import { git } from '../evidence/git.ts';
+import { buildRepoMap, testsCovering } from '../repomap/map.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
@@ -145,6 +146,32 @@ const TEST_1_GONE = review('APPROVE', [{ ...TEST_1, severity: 'info', claim: 'TE
 
 export const LAB_SCENARIOS: readonly LabScenario[] = [
   ...intakeDeliveryScenarios,
+  {
+    id: 'mapped-package-import', issue: 303, title: 'the delivered tree links a differently named test through its package import',
+    async prepare(lab) {
+      const path = join(lab.repo, 'package.json');
+      const pkg = JSON.parse(readFileSync(path, 'utf8'));
+      pkg.imports = { ...pkg.imports, '#routes': './src/server.ts' };
+      writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+      writeFileSync(join(lab.repo, 'tests/unit/navigation.test.ts'), [
+        "import assert from 'node:assert/strict';",
+        "import { it } from 'node:test';",
+        "import { handle } from '#routes';",
+        "it('redirects the index', () => assert.equal(handle('/', new URLSearchParams()).status, 302));",
+      ].join('\n'));
+      await git(lab.repo, ['add', '--', 'package.json', 'tests/unit/navigation.test.ts']);
+      await git(lab.repo, ['commit', '-m', 'Exercise the server through its package import']);
+      await git(lab.repo, ['push', 'origin', 'main']);
+    },
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, run) {
+      const candidate = listCandidates(lab.db(), run.id).at(-1);
+      if (!candidate) return ['No delivered candidate to map'];
+      const map = await buildRepoMap(lab.repo, candidate.commitSha);
+      return testsCovering(map, 'src/server.ts').includes('tests/unit/navigation.test.ts') ? [] : ['The aliased test is missing from the candidate map'];
+    },
+  },
   {
     id: 'missing-schema-partner', issue: 305, title: 'an unchanged SQL schema appears in the report as advisory history while the candidate delivers',
     async prepare(lab) {

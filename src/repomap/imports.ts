@@ -1,17 +1,20 @@
 /**
  * Import specifiers of one source file, read with fixed patterns per language (#175 FR-001): TypeScript and JavaScript,
- * Python, Rust and Go. What a file imports is read here; which tracked file that names is decided in map.ts against the
+ * Python, Rust, Go, C#, Java and Kotlin. What a file imports is read here; which tracked file that names is decided in map.ts against the
  * tree. A pattern can match inside a comment or a string: the map then holds an edge too many, never a guess beyond
  * the text, and an unresolvable specifier (a package, the standard library) adds nothing.
  */
 import { posix } from 'node:path';
+import { managedFacts } from './managed-imports.ts';
 
-export type Lang = 'js' | 'py' | 'rs' | 'go';
+export type Lang = 'js' | 'py' | 'rs' | 'go' | 'cs' | 'jvm';
 
 /** .js .jsx .ts .tsx .mjs .cjs .mts .cts (and .d.ts). */
 const JS = /\.[cm]?[jt]sx?$/;
 
 export function languageOf(path: string): Lang | null {
+  if (path.endsWith('.cs')) return 'cs';
+  if (/\.(java|kt)$/.test(path)) return 'jvm';
   if (JS.test(path)) return 'js';
   if (path.endsWith('.py')) return 'py';
   if (path.endsWith('.rs')) return 'rs';
@@ -24,6 +27,7 @@ export function languageOf(path: string): Lang | null {
  * Python, and for Rust `mod:<name>` for a `mod name;` declaration and `use:<path>` for a `use` path.
  */
 export function importSpecifiers(lang: Lang, text: string): string[] {
+  if (lang === 'cs' || lang === 'jvm') return managedFacts(lang, text);
   const out = new Set<string>();
   const all = (re: RegExp, add: (m: RegExpMatchArray) => void) => {
     for (const m of text.matchAll(re)) add(m);
@@ -59,6 +63,7 @@ export function importSpecifiers(lang: Lang, text: string): string[] {
 /** What resolution needs to know about the tree beyond the importing file. */
 export interface TreeIndex {
   has(path: string): boolean;
+  configuredJs(path: string, spec: string): string | undefined;
   /** The non-test .go files directly in a directory. */
   goPackage(dir: string): readonly string[];
   /** go.mod module paths by the directory that holds them. */
@@ -71,20 +76,25 @@ const JS_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.d.ts', '.js', '.jsx', '.mjs', 
 /** TypeScript's ESM convention: `./a.js` names the source `a.ts`. */
 const JS_SWAP: Record<string, string[]> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
 
+export function jsFile(path: string, has: (path: string) => boolean): string | undefined {
+  const base = inside(path);
+  if (base === null) return undefined;
+  const ext = posix.extname(base);
+  const swapped = (JS_SWAP[ext] ?? []).map(e => base.slice(0, -ext.length) + e);
+  return [base, ...swapped, ...JS_EXTS.map(e => base + e), ...JS_EXTS.map(e => posix.join(base, 'index' + e))].find(has);
+}
+
 /** The tracked files a specifier of `path` names; empty when it names none (a package, the standard library). */
-export function resolveSpecifier(path: string, lang: Lang, spec: string, tree: TreeIndex): string[] {
+export function resolveSpecifier(path: string, lang: Exclude<Lang, 'cs' | 'jvm'>, spec: string, tree: TreeIndex): string[] {
   const dir = posix.dirname(path) === '.' ? '' : posix.dirname(path);
   const first = (candidates: string[]): string[] => {
     const hit = candidates.find((c) => tree.has(c));
     return hit ? [hit] : [];
   };
   if (lang === 'js') {
-    if (!spec.startsWith('./') && !spec.startsWith('../') && spec !== '.' && spec !== '..') return [];
-    const base = inside(posix.join(dir, spec));
-    if (base === null) return [];
-    const ext = posix.extname(base);
-    const swapped = (JS_SWAP[ext] ?? []).map((e) => base.slice(0, -ext.length) + e);
-    return first([base, ...swapped, ...JS_EXTS.map((e) => base + e), ...JS_EXTS.map((e) => `${base ? `${base}/` : ''}index${e}`)]);
+    const relative = spec.startsWith('./') || spec.startsWith('../') || spec === '.' || spec === '..';
+    const match = relative ? jsFile(posix.join(dir, spec), tree.has) : tree.configuredJs(path, spec);
+    return match ? [match] : [];
   }
   if (lang === 'py') {
     const dots = /^\.*/.exec(spec)![0].length;

@@ -1756,9 +1756,13 @@ repo_map:
 Use `orbit map build --history` for a one-time index. `orbit map query <path>` lists partners with support and directional confidence for the indexed commit. Enabling `repo_map.history` also records missing partners against each candidate's frozen base. Merge commits, changes touching more than 30 files, and generated paths are excluded. In shallow clones only available parent diffs contribute. The report labels partners as advisory. The review prompt includes them when `prompt_slice` is enabled.
 
 
+For JavaScript and TypeScript, the map reads the nearest `tsconfig.json` or `jsconfig.json`, including local relative `extends`, `baseUrl` and `paths`. It also reads package-local `#imports` and package names in the root npm or pnpm workspace. Workspace entries resolve through `exports`, `main`, or an index file. Ambiguous conditional entries are omitted. All configuration comes from the mapped Git tree.
+
+C# namespace imports link to type declarations in the importing project and its directly referenced projects. A namespace import supplies test evidence only for a type named in the test. Java and Kotlin explicit type imports resolve to a unique declaration under a module's `src/main` or `src/test` Java or Kotlin root. Wildcard JVM imports and ambiguous declarations supply no import evidence.
+
 The repository map (`orbit map build`, `orbit map query <path>`) lists a
 tree's files with their sizes, which are generated, which tests cover each
-source file, the imports of TypeScript, JavaScript, Python, Rust and Go files,
+source file, the imports of TypeScript, JavaScript, Python, Rust, Go, C#, Java and Kotlin files,
 and the paths each check names. It is built from git objects with no model
 call and cached by tree hash in the clone's git directory. Two gates always use
 it: scope inspection leaves files marked generated in both the base and the

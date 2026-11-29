@@ -73,7 +73,11 @@ try {
     write: false,
     banner: { js: banner },
     // yaml's "node" export is CJS; its default export is the ESM build, which bundles smaller.
-    alias: { yaml: join(root, 'node_modules/yaml/browser/index.js') },
+    alias: {
+      yaml: join(root, 'node_modules/yaml/browser/index.js'),
+      // Its UMD loader resolves relative requires at runtime. Bundle the static ESM entry.
+      'jsonc-parser': join(root, 'node_modules/jsonc-parser/lib/esm/main.js'),
+    },
     legalComments: 'none',
     logLevel: 'warning',
     // Deterministic output: no timestamps or absolute-path comments.
