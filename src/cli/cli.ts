@@ -99,8 +99,8 @@ export const COMMANDS: readonly CommandDef[] = [
   { name: 'release resolve', summary: 'settle a deploy whose outcome is unknown: run the environment\'s verify_command, or record --deployed / --not-deployed', usage: RELEASE_RESOLVE_USAGE, options: RELEASE_RESOLVE_OPTIONS, run: releaseResolveCommand },
   { name: 'gc', summary: 'apply artifact retention: delete the run directories and worktrees of finished runs older than retention.keep_runs_days', usage: GC_USAGE, options: GC_OPTIONS, run: gcCommand },
   { name: 'notify test', summary: 'send a test notification through the configured channels (desktop on Linux only, webhook, GitHub comment) and print each outcome', usage: NOTIFY_TEST_USAGE, options: NOTIFY_TEST_OPTIONS, run: notifyTestCommand },
-  { name: 'policy check', summary: 'explain the policy decision for a command, path or host', usage: POLICY_CHECK_USAGE, options: POLICY_CHECK_OPTIONS, run: policyCheckCommand },
   { name: 'policy show', summary: 'the frozen policy a run acts under, verified against its hash', usage: 'orbit policy show <run-id> [--json]', run: policyShowCommand },
+  { name: 'policy check', summary: 'explain the policy decision for a command, path or host', usage: POLICY_CHECK_USAGE, options: POLICY_CHECK_OPTIONS, run: policyCheckCommand },
 ];
 
 /** Commands Orbit runs on itself; they take their arguments verbatim and are not in the help text. */
