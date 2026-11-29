@@ -168,6 +168,7 @@ export function defaultConfig(mode: RunMode = DEFAULT_MODE): OrbitConfig {
         require_new_hypothesis: true,
         preserve_final_verification_reserve: true,
       },
+      replan_on_stall: true,
       repeated_failure_threshold: 2,
       final_reserve_fraction: 0.2,
     },
