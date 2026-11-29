@@ -9,6 +9,7 @@
  * merged result against schemas/config.schema.json -> semantic rules (mode
  * contradictions, references between sections, glob and host syntax).
  */
+import { inspectPolicy } from './inspect.ts';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
@@ -88,6 +89,8 @@ export const FORBIDDEN_CHECK_ENV: ReadonlySet<string> = new Set([
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export interface ConfigOptions {
+  /** Filesystem context for policy examples, including relative writes and symlinks. */
+  repoRoot?: string;
   /** Shown in error messages. */
   source?: string;
   /** Mode from the command line; validated exactly as if the file had said it. */
@@ -487,7 +490,7 @@ export function loadConfig(repoRoot: string, path?: string, opts: Omit<ConfigOpt
     if (code === 'ENOENT') throw new OrbitError('NOT_FOUND', `no Orbit config at ${file}; run ${orbitHint('init')} to create one`, { path: file });
     throw new OrbitError('CONFIG_INVALID', `cannot read ${file}: ${(err as Error).message}`, { path: file, problems: [`cannot read file: ${code ?? 'error'}`] });
   }
-  const config = parseConfig(text, { ...opts, source: file });
+  const config = parseConfig(text, { ...opts, repoRoot, source: file });
   // Commands that read the live config (doctor, init checks, policy show) print through the same redaction a run uses.
   applyRedactPatterns(config.retention.redact_patterns);
   return config;
@@ -540,8 +543,18 @@ export function validateConfig(raw: unknown, opts: ConfigOptions = {}): OrbitCon
   const shapeOk = validate(merged);
   if (!shapeOk) problems.push(...describeSchemaErrors(validate.errors));
   applySemanticRules(SEMANTIC_RULES, merged as unknown as OrbitConfig, shapeOk, problems);
+  const config = merged as unknown as OrbitConfig;
+  if (shapeOk && config.policy_examples?.length && !problems.length) {
+    const policy = { config, effective_protected_paths: config.scope.protected_paths };
+    for (const [i, example] of config.policy_examples.entries()) {
+      const decision = inspectPolicy(policy, example, opts.repoRoot ?? process.cwd(), example.role ?? 'implementer');
+      if (decision.allowed !== (example.expect === 'allow')) {
+        problems.push(`policy_examples[${i}] ${example.name ?? JSON.stringify(example)} expected ${example.expect}, got ${decision.allowed ? 'allow' : 'deny'} (${decision.rule}): ${decision.reason}`);
+      }
+    }
+  }
   if (problems.length > 0) throw invalid(source, problems);
-  return deepFreeze(merged as unknown as OrbitConfig);
+  return deepFreeze(config);
 }
 
 function invalid(source: string, problems: string[]): OrbitError {

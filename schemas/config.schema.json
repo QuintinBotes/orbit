@@ -31,6 +31,27 @@
     "release"
   ],
   "properties": {
+    "policy_examples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expect"],
+        "oneOf": [
+          { "properties": { "command": {} }, "required": ["command"] }, { "properties": { "write": {} }, "required": ["write"] },
+          { "properties": { "read": {} }, "required": ["read"] }, { "properties": { "host": {} }, "required": ["host"] }
+        ],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["planner", "implementer", "verifier", "reviewer", "inquisitor", "curator", "explorer"] },
+          "command": { "type": "string", "minLength": 1 },
+          "write": { "type": "string", "minLength": 1 },
+          "read": { "type": "string", "minLength": 1 },
+          "host": { "type": "string", "minLength": 1 },
+          "expect": { "enum": ["allow", "deny"] }
+        }
+      }
+    },
     "version": { "const": 1 },
     "mode": { "enum": ["supervised", "autonomous", "autonomous-delivery", "release"] },
     "repository": {

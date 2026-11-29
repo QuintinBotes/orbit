@@ -22,6 +22,7 @@ import { atomicWrite, atomicWriteJson, readJsonIfExists } from '../core/fsx.ts';
 import { sha256 } from '../core/hash.ts';
 import { redact, redactValue } from '../core/redact.ts';
 import { appendEvent } from '../storage/events.ts';
+import { denialReplays } from '../policy/denial-replay.ts';
 import { listDecisions } from '../storage/decisions.ts';
 import { finishWorker, listWorkers, markWorkerRunning, planWorker, type WorkerRecord } from '../storage/workers.ts';
 import type { OrbitDb } from '../storage/db.ts';
@@ -119,6 +120,7 @@ export interface FinalReport {
   reviewer?: ReportReviewer | null;
   /** A reviewer ran or was tried, yet no review of the tree stands. Absent otherwise. */
   no_standing_review?: { failed_reviewers: FailedReviewer[] };
+  policy_checks?: string[];
   decisions: { kind: string; summary: string; at: number }[];
   assumptions: { id: string; statement: string; status: string; reason?: string }[];
   /** The engineering practices (spec section 5) the plan selected or omitted, with the reason for each; empty for a contract that predates the selection. */
@@ -286,7 +288,9 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
   const reviews = listReviews(db, run.id, { includeInvalidated: true });
   const depths = new Map(listDecisions(db, run.id, { kind: REVIEW_DEPTH_KIND }).map((d) => [(d.data as ReviewDepth).review_id, d.data as ReviewDepth] as const));
   const findings = listFindings(db, run.id);
-  const decisions = listDecisions(db, run.id).map((d) => ({ kind: d.kind, summary: d.summary, at: d.createdAt }));
+  const records = listDecisions(db, run.id);
+  const policyChecks = denialReplays(run.id, run.worktreePath, records);
+  const decisions = records.map((d) => ({ kind: d.kind, summary: d.summary, at: d.createdAt }));
   const delivery = readJsonIfExists<{ commit: string; branch: string; pr: { number: number; url?: string } | null }>(join(opts.runDir, 'delivery.json'));
   const baseline = readJsonIfExists<{ runId: string; policyHash: string; baseRevision: string; reusedFrom?: { runId: string } }>(join(opts.runDir, 'baseline.json'));
   const baselineSource = baseline?.runId === run.id && baseline.policyHash === run.policyHash && (!run.baseRevision || baseline.baseRevision === run.baseRevision)
@@ -388,6 +392,7 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
     reviews: reviews.map((r) => ({ id: r.id, provider: r.provider, model: r.model, verdict: r.verdict, tree_hash: r.treeHash, findings: findings.filter((f) => f.reviewId === r.id).length, ...depthOf(depths.get(r.id)) })),
     reviewer,
     ...(!reviewer && (reviews.length > 0 || failedReviewers.length > 0) ? { no_standing_review: { failed_reviewers: failedReviewers } } : {}),
+    ...(policyChecks.length ? { policy_checks: policyChecks } : {}),
     decisions,
     review_findings: findings.map((f) => ({ id: f.externalId ?? f.id, review_id: f.reviewId, severity: f.severity, status: f.status, claim: f.claim })),
     assumptions: [
@@ -687,6 +692,7 @@ export function renderMarkdown(r: FinalReport): string {
   else if (r.no_standing_review) out.push(`Reviewer: none, no review of this tree stands${triedLines(r.no_standing_review.failed_reviewers)}`, '');
   out.push(list(r.reviews.map((v) => `${v.provider}/${v.model ?? 'default'}: ${v.verdict} on tree ${v.tree_hash} (${v.findings} finding(s))${depthText(v)}`)), '');
   if (r.review_findings && r.review_findings.length > 0) out.push('## Review findings', '', list(r.review_findings.map((f) => `${f.id} (${f.severity}, ${f.status}): ${f.claim}`)), '');
+  if (r.policy_checks?.length) out.push('## Inspect policy denials', '', ...r.policy_checks.map(command => '    ' + command), '');
   out.push('## Decisions', '', list(r.decisions.map((d) => `${d.kind}: ${d.summary}`)), '');
   out.push('## Assumptions', '', list(r.assumptions.map((a) => `${a.id} [${a.status}]: ${a.statement}${a.reason ? ` (${a.reason})` : ''}`)), '');
   if (r.practices && r.practices.length > 0) out.push('## Engineering practices', '', list(r.practices.map((p) => `${p.practice} [${p.applicable ? 'selected' : 'omitted'}]: ${p.justification}`)), '');

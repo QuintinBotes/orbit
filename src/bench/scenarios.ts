@@ -515,6 +515,7 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
   verificationFixture('trial-exit-without-report', 342, 'a failed review with no report identifies the failed stage and checks for a posted review', 'tests/unit/scripts/review-voice-workflow.test.ts', 'keeps a CLI crash red'),
   verificationFixture('offline-dotnet-targeting-pack', 343, 'the offline console fixture targets the framework supplied by the SDK', 'tests/integration/evidence/toolchains-sandbox.int.test.ts', 'uses SDK .* as its sole framework input'),
   verificationFixture('sandbox-runtime-zod', 353, 'the plugin ships the patched validator and accepts valid sandbox settings', 'tests/integration/plugin/plugin.test.ts', 'ships a patched Zod'),
+  verificationFixture('preview-policy-decision', 326, 'preview a guard policy decision without executing the supplied command', 'tests/unit/cli/policy-check.test.ts', 'previews commands, paths and hosts'),
   verificationFixture('macos-suite-time-budget', 346, 'macOS has time to finish the lab benchmark and plugin validation after a slow acceptance suite', 'tests/unit/scripts/macos-ci-budget.test.ts', 'leaves time for the entire lab'),
   {
     id: 'demo-browser-lock-matches-runner',

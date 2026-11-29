@@ -26,16 +26,16 @@ export interface OrbitDb {
   close(): void;
 }
 
-export function openDb(path: string, options: { busyTimeoutMs?: number; migrations?: readonly string[] } = {}): OrbitDb {
+export function openDb(path: string, options: { busyTimeoutMs?: number; migrations?: readonly string[]; readOnly?: boolean } = {}): OrbitDb {
   suppressSqliteExperimentalWarning();
   const { DatabaseSync: Database } = require('node:sqlite') as typeof import('node:sqlite');
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path);
+  if (path !== ':memory:' && !options.readOnly) mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { readOnly: options.readOnly ?? false });
   db.exec(`PRAGMA busy_timeout = ${Math.trunc(options.busyTimeoutMs ?? 10_000)}`);
-  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
+  if (path !== ':memory:' && !options.readOnly) db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA synchronous = FULL');
-  migrate(db, options.migrations ?? MIGRATIONS);
+  if (!options.readOnly) migrate(db, options.migrations ?? MIGRATIONS);
 
   let depth = 0;
   let savepoint = 0;

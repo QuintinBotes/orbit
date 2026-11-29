@@ -64,6 +64,12 @@ degraded but usable.
 | `service.launcher` | launcher entry is missing | Run the installed plugin's `bin/orbit`, or `orbit service install`. An installed bundle can replace a missing entry even when it claimed a newer version. |
 | `guard.terms` | no publish-guard terms file | Create `~/.config/publish-guard/terms.txt`, or set `guard.terms_file`. Required when `knowledge.share_globally` is true. |
 
+## Inspect a policy denial
+
+Run `orbit policy check --command 'git status | wc -l'` from the repository to see the decision for each part. Use `--read`, `--write` or `--host` for individual paths and destinations. Orbit reports the deciding rule and reason. The preview uses the same policy decision as the worker guard. Provider tool permissions and the OS sandbox apply separately.
+
+For a completed run, copy the `orbit policy check --run ...` line from the report. It verifies the saved policy hash before checking. Paths use the retained worktree when available and the current repository otherwise. A provider denial or a redacted target can be inspected as a recorded decision with `--denial`. Keep that distinction in mind if a path or a symlink changed since the original run.
+
 ## Human policy decisions in auto mode
 
 A person, not an agent, must make any edit to `agents.allowed_plugins`,
