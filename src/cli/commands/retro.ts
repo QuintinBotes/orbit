@@ -300,10 +300,10 @@ export async function runRetro(args: Args, ctx: CliContext, deps: RetroDeps): Pr
       out.proposals.push(item);
       // --json owns stdout and a pipe has no person: ask only a person at a terminal.
       if (wantJson || !deps.ask) continue;
+      const preview = p.kind === 'standard' ? await standardPreview(repo, p) : null;
+      const yes = await deps.ask(preview?.question ?? question(p, draft, issueRepo));
+      if (yes === null) continue;
       try {
-        const preview = p.kind === 'standard' ? await standardPreview(repo, p) : null;
-        const yes = await deps.ask(preview?.question ?? question(p, draft, issueRepo));
-        if (yes === null) continue;
         let decision: Exclude<RetroDecision, 'drafted'> = 'declined';
         if (yes && p.kind === 'issue-draft') {
           assertPublishable(ctx, repo, `${p.title}\n${p.body}`);
