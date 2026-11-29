@@ -3,7 +3,7 @@
  * are generated or which tests cover a source file, and a worker can ask a structural question instead of searching.
  * It holds every tracked file with its size, a generated flag (the linguist-generated attribute, or an `@generated` or
  * `DO NOT EDIT` header), the test-to-source links (a test imports the source, shares its name, or is in its Go
- * package), the import edges of TypeScript, JavaScript, Python, Rust and Go (imports.ts), and which paths each
+ * package), the supported languages’ import edges (imports.ts), and which paths each
  * configured check's command names. Any other language gets the file list and the test links only.
  *
  * A map is built from git objects only (ls-tree, read-tree into a scratch index, check-attr, cat-file), never from a
@@ -24,7 +24,9 @@ import { estimateTokens } from '../knowledge/text.ts';
 import { repoMapPolicy } from '../policy/config.ts';
 import { declaresCargoPackage, isDotnetTestProject, isTestPath, type TestLayout } from '../policy/test-files.ts';
 import type { CheckDefinition, OrbitConfig } from '../policy/types.ts';
-import { importSpecifiers, languageOf, resolveSpecifier, type TreeIndex } from './imports.ts';
+import { configFacts, configFile, configuredJs } from './js-config.ts';
+import { managedIndex, projectReferences } from './managed-imports.ts';
+import { jsFile, importSpecifiers, languageOf, resolveSpecifier, type TreeIndex } from './imports.ts';
 
 export interface RepoMapFile {
   path: string;
@@ -51,7 +53,7 @@ export interface RepoMap {
 
 export type MapChecks = Readonly<Record<string, Pick<CheckDefinition, 'command' | 'cwd'>>>;
 
-const SCHEMA = 'orbit.repomap/1';
+const SCHEMA = 'orbit.repomap/2';
 /** Larger files are listed, not read: a source that size is generated or vendored, and its imports are not worth the time. */
 const MAX_PARSE_BYTES = 1024 * 1024;
 const KEEP_CACHED = 32;
@@ -247,14 +249,22 @@ function derive(s: Stored, checks: MapChecks, build: RepoMap['build']): RepoMap 
   const layout: TestLayout = { dotnetProjects, cargoManifests };
   const isTest = new Map(s.files.map((f) => [f.path, isTestPath(f.path, layout)] as const));
   const goPackage = (d: string) => (byDir.get(d) ?? []).filter((p) => p.endsWith('.go') && !p.endsWith('_test.go'));
-  const index: TreeIndex = { has: (p) => paths.has(p), goPackage, goModules, crates };
+  const has = (p: string) => paths.has(p);
+  const index: TreeIndex = { has, goPackage, goModules, crates, configuredJs: configuredJs(s.files, base => jsFile(base, has)) };
+  const managed = managedIndex(s.files);
 
   const imports = new Map<string, string[]>();
   for (const f of s.files) {
     const lang = languageOf(f.path);
     if (lang === null) continue;
     const out = new Set<string>();
-    for (const spec of f.facts) for (const t of resolveSpecifier(f.path, lang, spec, index)) if (t !== f.path) out.add(t);
+    if (lang === 'cs' || lang === 'jvm') {
+      for (const t of managed.imports(f.path, f.facts)) if (t !== f.path) out.add(t);
+    } else {
+      for (const spec of f.facts) {
+        for (const t of resolveSpecifier(f.path, lang, spec, index)) if (t !== f.path) out.add(t);
+      }
+    }
     imports.set(f.path, [...out].sort());
   }
 
@@ -270,7 +280,9 @@ function derive(s: Stored, checks: MapChecks, build: RepoMap['build']): RepoMap 
   };
   for (const f of s.files) {
     if (!isTest.get(f.path)) continue;
-    for (const t of imports.get(f.path) ?? []) link(t, f.path);
+    const imported = imports.get(f.path) ?? [];
+    const covered = f.path.endsWith('.cs') ? managed.covered(f.facts, imported) : imported;
+    for (const t of covered) link(t, f.path);
     if (f.path.endsWith('_test.go')) for (const src of goPackage(dirOf(f.path))) link(src, f.path);
     const same = byStem.get(stemKey(f.path, true)) ?? [];
     const near = same.filter((p) => dirOf(p) === dirOf(f.path));
@@ -332,7 +344,7 @@ function normalizePath(p: string): string {
 // Reading git objects
 
 function readable(path: string, size: number): boolean {
-  return size <= MAX_PARSE_BYTES && (languageOf(path) !== null || /(^|\/)(go\.mod|Cargo\.toml)$|\.(cs|fs|vb)proj$/i.test(path));
+  return size <= MAX_PARSE_BYTES && (languageOf(path) !== null || configFile(path) || /(^|\/)(go\.mod|Cargo\.toml)$|\.(cs|fs|vb)proj$/i.test(path));
 }
 
 /** A blob and the reader its path gives it: what is read from a blob depends on both, so the cache reuses it by both. */
@@ -355,7 +367,10 @@ function factsOf(path: string, text: string): string[] {
     const name = /^\s*name\s*=\s*["']([^"']+)["']/m.exec(section)?.[1];
     return [`package:${(name ?? '').replace(/-/g, '_')}`];
   }
-  return isDotnetTestProject(text) ? ['test-project'] : [];
+  if (configFile(path)) return configFacts(path, text);
+  const refs = projectReferences(text);
+  if (isDotnetTestProject(text)) refs.push('test-project');
+  return refs;
 }
 
 function parseLsTree(out: Buffer): Pick<Entry, 'path' | 'blob' | 'size'>[] {

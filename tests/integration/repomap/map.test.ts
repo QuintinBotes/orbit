@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRepoMap, namedPaths, promptSlice, queryRepoMap, testsCovering, type RepoMap } from '../../../src/repomap/map.ts';
 import { addHistory, missingPartners } from '../../../src/repomap/history.ts';
+import { missingTestRefutations } from '../../../src/review/resolve.ts';
+import { rfinding } from '../../unit/review/fixtures.ts';
 import { estimateTokens } from '../../../src/knowledge/text.ts';
 
 // No automatic maintenance: after the 5,000-file commit it would still be writing objects when the directory is removed.
@@ -331,3 +333,70 @@ describe('file co-change history', () => {
     expect(file(full, 'a').cochange).toEqual([{ path: 'b', support: 4, confidence: 1 }]);
   });
 });
+
+describe('configured imports from the candidate tree (#303)', () => {
+  it.each(['package.json', 'pnpm-workspace.yaml'])('links aliases and packages in a %s workspace', async (manifest) => {
+    const repo = repoWith({
+      [manifest]: manifest === 'package.json' ? '{"workspaces":["packages/*"]}' : "packages:\n  - 'packages/*'\n",
+      'configs/base.json': '{ // "baseUrl" is relative to this file\n"compilerOptions":{"baseUrl":"..","paths":{"@/*":["src/*",],},},}',
+      'app/tsconfig.json': '{"extends":"../configs/base.json"}',
+      'app/package.json': '{"imports":{"#helper":"./lib/helper.js"}}',
+      'app/lib/helper.ts': '',
+      'src/widget.ts': '',
+      'packages/tools/package.json': '{"name":"@local/tools","exports":{".":{"import":"./lib.js"}},"main":"unpublished.js"}',
+      'packages/tools/lib.ts': '',
+      'packages/classic/package.json': '{"name":"classic","main":"entry.js"}',
+      'packages/classic/entry.ts': '',
+      'packages/simple/package.json': '{"name":"simple"}',
+      'packages/simple/index.js': '',
+      'other/package.json': '{"name":"external"}',
+      'other/index.js': '',
+      'app/fixture.test.ts': ['@/widget', '#helper', '@local/tools', 'classic', 'simple', 'external'].map(name => `import '${name}';`).join('\n'),
+    });
+    write(repo, { 'app/tsconfig.json': 'malformed', 'app/package.json': '{}' });
+    const map = await buildRepoMap(repo, 'HEAD');
+    expect(file(map, 'app/fixture.test.ts').imports).toEqual(['app/lib/helper.ts', 'packages/classic/entry.ts', 'packages/simple/index.js', 'packages/tools/lib.ts', 'src/widget.ts']);
+    expectRefutation(map, 'src/widget.ts', 'app/fixture.test.ts');
+    commit(repo, { 'app/tsconfig.json': '{ invalid' });
+    const changed = await buildRepoMap(repo, 'HEAD');
+    expect(file(changed, 'app/fixture.test.ts').imports).not.toContain('src/widget.ts');
+    expect(changed.build.reused).toBeGreaterThan(0);
+  });
+
+  it('follows C# namespace imports only within identifiable projects and their direct references', async () => {
+    const repo = repoWith({
+      'Production/Core.csproj': '<Project/>',
+      'Production/Widget.cs': 'namespace Shared; public class Widget {}',
+      'Production/Other.cs': 'namespace Shared { public class Other {} }',
+      'Unrelated/Private.csproj': '<Project/>',
+      'Unrelated/Hidden.cs': 'namespace Shared; public class Hidden {}',
+      'Tests/Spec.csproj': '<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include="..\\Production\\Core.csproj" /></ItemGroup></Project>',
+      'Tests/Scenario.cs': 'using Shared;\nclass Scenario { Widget subject = new(); }',
+    });
+    const map = await buildRepoMap(repo, 'HEAD');
+    expect(file(map, 'Tests/Scenario.cs').imports).toEqual(['Production/Other.cs', 'Production/Widget.cs']);
+    expectRefutation(map, 'Production/Widget.cs', 'Tests/Scenario.cs');
+    expect(testsCovering(map, 'Production/Other.cs')).toEqual([]);
+    expect(testsCovering(map, 'Unrelated/Hidden.cs')).toEqual([]);
+  });
+
+  it.each(['java', 'kotlin'])('links an explicit %s import to a declared type in a tracked JVM source root', async (lang) => {
+    const ext = lang === 'java' ? 'java' : 'kt';
+    const source = `lib/src/main/${lang}/com/acme/${lang === 'java' ? 'Widget' : 'Model'}.${ext}`;
+    const test = `app/src/test/${lang}/checks/Scenario.${ext}`;
+    const map = await buildRepoMap(repoWith({
+      [source]: 'package com.acme;\npublic class Widget {}',
+      [test]: 'package checks;\nimport com.acme.Widget;\nclass Scenario {}',
+      [`examples/com/acme/Widget.${ext}`]: 'package com.acme;\npublic class Widget {}',
+    }), 'HEAD');
+    expect(file(map, test).imports).toEqual([source]);
+    expectRefutation(map, source, test);
+  });
+});
+
+function expectRefutation(map: RepoMap, source: string, test: string): void {
+  const finding = rfinding({ category: 'missing-test', location: source });
+  const evidence = missingTestRefutations([finding], path => testsCovering(map, path), map.tree);
+  expect(evidence).toHaveLength(1);
+  expect(evidence[0]!.ref).toContain(test);
+}
