@@ -64,6 +64,10 @@ describe('handlePreToolUse decisions', () => {
     expect(denial(handlePreToolUse(input('Edit', { file_path: join(wt, 'apps', '..', '..', 'x.ts'), old_string: 'a', new_string: 'b' }), opts)).rule).toBe('scope.outside-root');
   });
 
+  it('denies a worker direct access to reviewer standards', () => {
+    expect(denial(handlePreToolUse(input('Read', { file_path: join(wt, '.orbit', 'reviewer-standards.md') }), opts)).rule).toBe('read.reviewer-standards');
+  });
+
   it('uses notebook_path for NotebookEdit', () => {
     expect(handlePreToolUse(input('NotebookEdit', { notebook_path: join(wt, 'apps', 'n.ipynb'), new_source: 'x' }), opts).stdout).toBe('');
     expect(denial(handlePreToolUse(input('NotebookEdit', { notebook_path: join(wt, '.orbit', 'n.ipynb'), new_source: 'x' }), opts)).rule).toBe('scope.protected');

@@ -71,6 +71,7 @@ describe.skipIf(!gitAvailable)('buildReviewPacket on a real repository (skipped 
     git('init', '-q', '-b', 'main');
     write('src/export.ts', 'export function toCsv(rows: string[][]): string {\n  return rows.map((r) => r.join(",")).join("\\n");\n}\n');
     write('tests/export.test.ts', "import { toCsv } from '../src/export';\nit('joins', () => {\n  expect(toCsv([['a', 'b']])).toBe('a,b');\n  expect(toCsv([])).toBe('');\n});\n");
+    write('.orbit/reviewer-standards.md', 'Cite the affected unit test in each finding.\n');
     write('README.md', '# Widgets\n');
     write('docs/unrelated.md', 'UNRELATED-DOC-CONTENT stays out of the packet\n');
     write('src/legacy.ts', 'export const legacy = 1;\n');
@@ -78,6 +79,7 @@ describe.skipIf(!gitAvailable)('buildReviewPacket on a real repository (skipped 
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
     base = git('rev-parse', 'HEAD');
+    write('.orbit/reviewer-standards.md', 'Candidate-only substitute wording.\n');
 
     write('src/export.ts', 'export function toCsv(rows: string[][]): string {\n  return rows.map((r) => r.map(escape).join(",")).join("\\n");\n}\nfunction escape(v: string): string {\n  return /[",\\n]/.test(v) ? `"${v.replace(/"/g, \'""\')}"` : v;\n}\n');
     write('tests/export.test.ts', "import { toCsv } from '../src/export';\nit('joins', () => {\n  expect(toCsv([['a', 'b']])).toBe('a,b');\n});\n");
@@ -108,6 +110,15 @@ describe.skipIf(!gitAvailable)('buildReviewPacket on a real repository (skipped 
     const packet = await buildReviewPacket({ ...value, snapshot });
     expect(packet.text.includes('history (advisory):')).toBe(enabled);
     if (enabled) expect(packet.text).toContain('schema.sql');
+  });
+
+  it('shows the frozen base standards to eligible reviewers and omits a candidate substitution', async () => {
+    for (const provider of ['claude', 'codex']) {
+      const packet = await buildReviewPacket(input({ provider }));
+      expect(packet.text).toContain('Cite the affected unit test in each finding.');
+      expect(packet.text).not.toContain('Candidate-only substitute wording.');
+      expect(packet.excluded).toContainEqual(expect.objectContaining({ path: '.orbit/reviewer-standards.md', reason: 'base-standards' }));
+    }
   });
 
   it('contains every section a reviewer needs, bound to the exact candidate', async () => {

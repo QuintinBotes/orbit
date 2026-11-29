@@ -106,6 +106,7 @@ describe('profileForWorker', () => {
       expect(p.denyReadPaths, rel).toContain(join(l.home, rel));
     }
     expect(p.denyReadPaths).toContain(join(l.repo, '.orbit'));
+    expect(p.denyReadPaths).toContain(join(l.worktree, '.orbit/reviewer-standards.md'));
     // Other workers' temp directories; this worker's own is re-allowed by being writable.
     expect(p.denyReadPaths).toContain(orbitTmpRoot());
     expect(buildSrtSettings(p).filesystem.allowRead).toContain(workerTmpDir(l.workerDir));

@@ -248,6 +248,8 @@ Every command accepts `--repo <dir>`, `--json` and `--help`.
 | `orbit learn list` | `--status`, `--kind`, `--search <text>`, `--global`, `--limit <n>` (default 50); the other `learn` commands are in [the learning layer](learning.md) |
 | `orbit service install / uninstall / status / run` | `--entry <path>` on install |
 
+When a retro proposes a reviewer standard, it shows the exact wording and any line it would replace. Approval writes one commit to a new local branch. Review and merge that branch to share the change. Future reviews read `.orbit/reviewer-standards.md` from the run’s frozen base commit. Orbit denies workers direct file access and includes the wording in the reviewer packet.
+
 ### doctor
 
 `orbit doctor` starts each check's executable and each toolchain inside the

@@ -507,6 +507,20 @@ describe('orbit retro: an approved check is added to the configuration on a bran
     expect(findDecision(d.db(), 'check:review-dispute:open_findings')?.decision).toBe('drafted');
   });
 
+  it('keeps the draft pending if a branch has a check of the same name with a different command', async () => {
+    const d = disputed();
+    git(d, 'switch', '-qc', 'orbit/retro/check-lint');
+    writeFileSync(join(d.repo, '.orbit/config.yaml'), CONFIG + '  lint:\n    command: [npm, test]\n    category: test\n');
+    git(d, 'add', '.orbit/config.yaml');
+    git(d, 'commit', '-qm', 'a different check with the same name');
+    const existing = git(d, 'rev-parse', 'HEAD');
+    git(d, 'switch', '-q', 'main');
+    const result = await run(d, fake(true));
+    expect(result.code).toBe(1);
+    expect(findDecision(d.db(), 'check:review-dispute:open_findings')?.decision).toBe('drafted');
+    expect(git(d, 'rev-parse', 'orbit/retro/check-lint')).toBe(existing);
+  });
+
   it('a yes to a second proposal of the same check finds it on the branch the first yes made', async () => {
     const d = disputed();
     // Another review-dispute signature proposes the same missing check.
@@ -517,6 +531,46 @@ describe('orbit retro: an approved check is added to the configuration on a bran
     expect(yes.asked).toHaveLength(2);
     expect(listDecisions(d.db()).map((x) => `${x.key} ${x.decision}`).sort()).toEqual(['check:review-dispute:held_findings applied', 'check:review-dispute:open_findings applied']);
     expect(git(d, 'rev-list', '--count', 'main..orbit/retro/check-lint')).toBe('1');
+  });
+
+  it('writes a noninteractive standard draft even when the base branch is unavailable for preview', async () => {
+    const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
+    git(d, 'branch', '-m', 'feature-only');
+    const result = await d.cli(['retro']);
+    expect(result.code, result.err).toBe(0);
+    expect(result.out).toContain('no one was asked');
+    expect(findDecision(d.db(), 'standard:review-dispute:open_findings')?.decision).toBe('drafted');
+  });
+
+  it('shows the old and new wording before committing one reviewer standard on a separate branch', async () => {
+    const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
+    const file = '.orbit/reviewer-standards.md';
+    const old = '# Review standards\n\nKeep the existing convention.\n\n<!-- orbit-retro:standard:review-dispute:open_findings -->\n- Check the findings.\n';
+    writeFileSync(join(d.repo, file), old);
+    git(d, 'add', file);
+    git(d, 'commit', '-qm', 'initial reviewer standard');
+    const before = git(d, 'rev-parse', 'HEAD');
+    const proposed = fake(true);
+    const result = await run(d, proposed);
+    expect(result.code, result.err).toBe(0);
+    expect(proposed.asked[0]).toContain('- Check the findings.');
+    const ref = git(d, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/orbit/retro/standard-*');
+    expect(ref).toMatch(/^orbit\/retro\/standard-/);
+    const commit = git(d, 'rev-parse', ref);
+    expect(result.out).toContain(commit);
+    const revised = git(d, 'show', `${ref}:${file}`);
+    expect(revised).toContain('Keep the existing convention.');
+    expect(revised).not.toContain('- Check the findings.');
+    expect(revised.split('<!-- orbit-retro:')).toHaveLength(2);
+    expect(proposed.asked[0]).toContain(revised.split('\n').at(-1));
+    expect(git(d, 'rev-parse', 'HEAD')).toBe(before);
+    expect(readFileSync(join(d.repo, file), 'utf8')).toBe(old);
+    expect(git(d, 'diff', '--cached', '--name-only')).toBe('');
+    // Crash after publishing the local branch and before recording the answer.
+    d.db().run("UPDATE retro_decisions SET decision = 'drafted' WHERE key = ?", 'standard:review-dispute:open_findings');
+    const repeated = await run(d, fake(true));
+    expect(repeated.code, repeated.err).toBe(0);
+    expect(git(d, 'rev-parse', ref)).toBe(commit);
   });
 
   it('a configuration that already runs a check of every declared category gets a reviewer standard instead', async () => {
