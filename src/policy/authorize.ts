@@ -26,6 +26,7 @@
  *
  * Any internal error yields a deny: this function never fails open.
  */
+import { REVIEWER_STANDARDS } from '../review/standards.ts';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
@@ -145,6 +146,11 @@ function authorizeRead(c: Compiled, path: unknown, ctx: AuthorizeContext): Autho
   if (path.includes('\0')) return deny('path.invalid', 'the path contains a NUL byte');
   const home = ctx.home ?? homedir();
   let abs: string;
+  const isStandards = (name: string) => {
+    const normalized = toPosix(posix.normalize(name)).toLowerCase();
+    return normalized === REVIEWER_STANDARDS || normalized.endsWith('/' + REVIEWER_STANDARDS);
+  };
+  if (isStandards(path)) return deny('read.reviewer-standards', 'Only the reviewer packet receives the standards from the frozen base.');
   if (isAbsolute(path)) abs = path;
   else if (ctx.worktreeRoot) abs = `${ctx.worktreeRoot}${sep}${path}`;
   else return c.credential(toPosix(posix.normalize(path))) ? deny('read.credential', `${path} holds credentials`) : allow('read.allowed', 'not a credential file');
@@ -156,6 +162,7 @@ function authorizeRead(c: Compiled, path: unknown, ctx: AuthorizeContext): Autho
   }
   // Judge both the name used and the file reached: a symlink named README pointing at .env is still .env.
   for (const p of [canonical, abs]) {
+    if (isStandards(p)) return deny('read.reviewer-standards', 'Only the reviewer packet receives the standards from the frozen base.');
     if (c.credential(stripRoot(toPosix(p)))) return deny('read.credential', `${path} holds credentials`);
     // Policy globs are worktree-relative (`secrets/**`), so they are judged against the path inside the worktree too.
     if (insideWorktree(ctx.worktreeRoot, p).some((rel) => c.credential(rel))) return deny('read.credential', `${path} holds credentials`);

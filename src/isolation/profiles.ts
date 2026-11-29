@@ -1,3 +1,4 @@
+import { REVIEWER_STANDARDS } from '../review/standards.ts';
 import { signingSettings } from '../delivery/signing.ts';
 import { chmodSync, lstatSync, mkdirSync, unlinkSync, type Stats } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -283,7 +284,7 @@ export function profileForWorker(input: WorkerProfileInput): BuiltProfile {
   return {
     writablePaths: uniq([worktree, workerDir, tmp, own]),
     // A denied path inside the writable config dir is write-denied too (buildSrtSettings).
-    denyReadPaths: denyList({ home, repoRoot: input.snapshot.repo_root, worktree, extra: [...others, ...ownDenied], snapshot: input.snapshot, ...walkLimit(input) }),
+    denyReadPaths: denyList({ home, repoRoot: input.snapshot.repo_root, worktree, extra: [...others, ...ownDenied, join(worktree, REVIEWER_STANDARDS)], snapshot: input.snapshot, ...walkLimit(input) }),
     readablePaths: uniq([
       ...readableFor(worktree, input.readablePaths),
       ...(input.policyPath ? [canonicalPath(input.policyPath)] : []),

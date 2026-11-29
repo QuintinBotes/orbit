@@ -519,6 +519,37 @@ describe('orbit retro: an approved check is added to the configuration on a bran
     expect(git(d, 'rev-list', '--count', 'main..orbit/retro/check-lint')).toBe('1');
   });
 
+  it('shows the old and new wording before committing one reviewer standard on a separate branch', async () => {
+    const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
+    const file = '.orbit/reviewer-standards.md';
+    const old = '# Review standards\n\nKeep the existing convention.\n\n<!-- orbit-retro:standard:review-dispute:open_findings -->\n- Check the findings.\n';
+    writeFileSync(join(d.repo, file), old);
+    git(d, 'add', file);
+    git(d, 'commit', '-qm', 'initial reviewer standard');
+    const before = git(d, 'rev-parse', 'HEAD');
+    const proposed = fake(true);
+    const result = await run(d, proposed);
+    expect(result.code, result.err).toBe(0);
+    expect(proposed.asked[0]).toContain('- Check the findings.');
+    const ref = git(d, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/orbit/retro/standard-*');
+    expect(ref).toMatch(/^orbit\/retro\/standard-/);
+    const commit = git(d, 'rev-parse', ref);
+    expect(result.out).toContain(commit);
+    const revised = git(d, 'show', `${ref}:${file}`);
+    expect(revised).toContain('Keep the existing convention.');
+    expect(revised).not.toContain('- Check the findings.');
+    expect(revised.split('<!-- orbit-retro:')).toHaveLength(2);
+    expect(proposed.asked[0]).toContain(revised.split('\n').at(-1));
+    expect(git(d, 'rev-parse', 'HEAD')).toBe(before);
+    expect(readFileSync(join(d.repo, file), 'utf8')).toBe(old);
+    expect(git(d, 'diff', '--cached', '--name-only')).toBe('');
+    // Crash after publishing the local branch and before recording the answer.
+    d.db().run("UPDATE retro_decisions SET decision = 'drafted' WHERE key = ?", 'standard:review-dispute:open_findings');
+    const repeated = await run(d, fake(true));
+    expect(repeated.code, repeated.err).toBe(0);
+    expect(git(d, 'rev-parse', ref)).toBe(commit);
+  });
+
   it('a configuration that already runs a check of every declared category gets a reviewer standard instead', async () => {
     const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
     const r = await run(d, fake(null), ['--json']);

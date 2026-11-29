@@ -910,7 +910,8 @@ Use the open conventions other tools read. `orbit export <run-id> --otel` writes
 - Each proposal is one question at a terminal, and only an explicit yes acts:
   - a yes to an issue draft files it with `gh issue create`, in `QuintinBotes/orbit` or `--issue-repo`, once the publication guard clears it;
   - a yes to a check commits `.orbit/config.yaml` with the check added, on a new branch `orbit/retro/check-<id>` from the tip of `repository.base_branch`, with the repository's hooks off. The base branch, the checkout and its index are not touched, and an existing branch is never replaced; one that already holds the check counts as applied;
-  - a yes to a reviewer standard or a policy change records it as accepted, and the person makes the change.
+  - a reviewer standard previews the exact new wording and any previous line it replaces. A yes commits it to `.orbit/reviewer-standards.md` on a new local branch. Each review receives the standards from its frozen base revision. The file tools and sandbox deny workers direct access.
+  - a yes to a policy change records it as accepted, and the person makes the change.
 - Without a terminal, or with `--json`, nobody is asked and nothing is sent or applied. The proposal stays a draft, and the next retro makes it again with the runs it then cites.
 - Every proposal and answer is recorded in the state database, keyed by kind, class and signature. A proposal that was declined, sent, applied or accepted is not made again.
 - `orbit retro` is refused inside a worker.

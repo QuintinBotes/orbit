@@ -12,6 +12,7 @@ import { BUILTIN_CREDENTIAL_PATHS } from '../policy/builtin.ts';
 import { failBeforePolicy } from '../policy/config.ts';
 import type { FailBeforeMode, PolicySnapshot } from '../policy/types.ts';
 import { gitTreeReader, isTestPath, loadTestLayout } from '../policy/test-files.ts';
+import { readStandards, REVIEWER_STANDARDS } from './standards.ts';
 import { readSecurityPolicy } from './resolve.ts';
 
 /**
@@ -79,7 +80,7 @@ export interface ReviewPacketInput {
   repoMapSlice?: string | null;
 }
 
-export type ExclusionReason = 'credential-path' | 'binary' | 'generated' | 'size-budget' | 'truncated' | 'deleted' | 'file-count';
+export type ExclusionReason = 'credential-path' | 'binary' | 'generated' | 'size-budget' | 'truncated' | 'deleted' | 'file-count' | 'base-standards';
 
 export interface ExcludedItem {
   path: string;
@@ -269,7 +270,9 @@ export async function buildReviewPacket(input: ReviewPacketInput): Promise<Revie
   };
 
   // ---- Fixed sections (always present, individually bounded) ----
-  const fixed = fixedSections(input, red, { commitSha, tree, baseSha });
+  const standards = await readStandards(args => git(input.repoRoot, args), baseSha);
+  let fixed = fixedSections(input, red, { commitSha, tree, baseSha });
+  if (standards.trim()) fixed += `\n\n## Owner-approved reviewer standards at the base revision\n\n${fenced('text reviewer standards', red(standards))}`;
   const fixedBytes = byteLen(fixed);
   const remaining = limits.maxBytes - fixedBytes - EXCLUDED_RESERVE - 800;
   if (remaining < 2_000) {
@@ -293,6 +296,10 @@ export async function buildReviewPacket(input: ReviewPacketInput): Promise<Revie
   const cannotShow = (path: string, why: string): OrbitError => new OrbitError('POLICY_DENIED', `a partner changed the instruction file ${path} and its diff cannot be shown to the reviewer whole (${why}); held for review`, { instructionFiles: [path] });
   const candidates: Changed[] = [];
   for (const f of all) {
+    if (f.path.toLowerCase() === REVIEWER_STANDARDS) {
+      excluded.push({ path: f.path, part: 'both', reason: 'base-standards', detail: 'review standards are taken from the frozen base revision' });
+      continue;
+    }
     if (priority.has(f.path)) {
       if (isCredential(f.path)) throw cannotShow(f.path, 'it matches a built-in credential path, whose contents are never sent to a provider');
       candidates.push(f);

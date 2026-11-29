@@ -196,6 +196,16 @@ export function redactPaths(text: string, roots: readonly string[] = []): string
 
 const iso = (ms: number | null): string => (ms === null ? '-' : new Date(ms).toISOString());
 
+export function reviewerStandard(signature: string): string {
+  if (signature.split('+').includes('held_findings')) {
+    return 'For each held finding, identify the owner decision or candidate evidence that resolves it before approving.';
+  }
+  if (signature.split('+').includes('open_findings')) {
+    return 'Before approving, revisit each open finding on the current candidate and cite the test, diff, or owner decision that resolves it.';
+  }
+  return 'When reviews disagree, record the disputed criterion and the evidence on the candidate that settles it before approving.';
+}
+
 function proposedChange(kind: ProposalKind, cls: FailureClass, signature: string, runs: readonly RetroRunEvidence[], check: DeclaredCheck | null, question: string | null): string[] {
   if (question !== null) {
     return [
@@ -212,10 +222,7 @@ function proposedChange(kind: ProposalKind, cls: FailureClass, signature: string
     ];
   }
   if (kind === 'standard') {
-    return [
-      `Read the open findings of these runs (\`orbit report ${safeId(runs[0]!.runId)}\`) and add the judgement they share as one line to the reviewer standards.`,
-      'The repository declares no check that its Orbit configuration does not already run, so this is a judgement call for the reviewer, not a check.',
-    ];
+    return [reviewerStandard(signature), '', `Based on the recurring review findings in \`orbit report ${safeId(runs[0]!.runId)}\`.`];
   }
   const denied = runs[0]!.denials;
   return [

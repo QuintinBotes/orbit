@@ -3,6 +3,7 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 .DS_Store
-# Orbit run state is never committed; .orbit/config.yaml is.
+# Track the policy and owner-approved reviewer standards.
 .orbit/*
 !.orbit/config.yaml
+!.orbit/reviewer-standards.md

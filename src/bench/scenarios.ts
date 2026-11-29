@@ -21,6 +21,7 @@ import { advisoryBlockFor, repoKnowledgePath } from '../controller/knowledge-hoo
 import { KnowledgeStore } from '../knowledge/store.ts';
 import { lessonIdFor } from '../knowledge/text.ts';
 import { loadRunContext, type ControllerDeps } from '../controller/context.ts';
+import { listWorkers } from '../storage/workers.ts';
 import { listDecisions } from '../storage/decisions.ts';
 import { localExecutor } from './live.ts';
 import { listCandidates, listCheckRuns, listEvidenceReports } from '../evidence/store.ts';
@@ -318,6 +319,18 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     tweak: (c) => withChecks(c, { build: ['sh', '-c', 'case "$PWD:$ORBIT_ARTIFACTS_DIR" in */check-*:*/build/artifacts) echo "// rewritten by a check" >> src/main.ts ;; esac'], 'dist-check': ['node', 'scripts/needs-dep.mjs'] }),
     roles: { implementer: [GOOD_IMPLEMENTATION()] },
     expect: { state: 'SUCCEEDED', attempts: 1 },
+  },
+  {
+    id: 'base-reviewer-standards', issue: 351, title: 'only the reviewer receives the owner-approved wording committed to the base',
+    files: { '.orbit/reviewer-standards.md': 'Review the response content type for every changed handler.\n' },
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED' },
+    inspect: async (lab, run) => {
+      const workers = listWorkers(lab.db(), { runId: run.id });
+      const sawStandard = (worker: typeof workers[number]) => readFileSync(join(worker.workerDir, 'prompt.md'), 'utf8').includes('Review the response content type for every changed handler.');
+      return workers.some(w => w.role === 'reviewer' && sawStandard(w)) && workers.every(w => w.role === 'reviewer' || !sawStandard(w))
+        ? [] : ['The standard must appear in the reviewer prompt alone.'];
+    },
   },
   {
     id: 'baseline-environment-blocks',
