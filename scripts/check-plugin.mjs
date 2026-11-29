@@ -56,7 +56,7 @@ const ALLOWED = [
 ];
 const REQUIRED = ['.claude-plugin/plugin.json', 'dist/orbit.mjs', 'dist/srt-chromium-preload.mjs', 'hooks/hooks.json', 'bin/orbit', 'package.json', 'package-lock.json', ...DOCUMENTATION];
 /** package.json keys the payload may use; anything else (devDependencies, scripts, overrides, ...) is a development concern. */
-const PACKAGE_KEYS = new Set(['name', 'version', 'private', 'description', 'license', 'type', 'engines', 'dependencies']);
+const PACKAGE_KEYS = new Set(['name', 'version', 'private', 'description', 'license', 'type', 'engines', 'dependencies', 'overrides']);
 const DEP_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 
 /** The srt version the preload is verified against: SRT_VERIFIED_VERSION in the sources. */
@@ -204,6 +204,15 @@ export function payloadProblems(pluginDir = PLUGIN_DIR, opts = {}) {
     const top = packages[''] ?? {};
     if (!sameDeps(top.dependencies, expected)) problems.push(`package-lock.json: the root package must depend on exactly ${JSON.stringify(expected)}, found ${JSON.stringify(top.dependencies ?? {})}`);
     for (const k of ['devDependencies', 'optionalDependencies', 'peerDependencies']) if (top[k] && Object.keys(top[k]).length) problems.push(`package-lock.json: the root package has ${k}`);
+    // The published runtime uses zod/v3. Allow only its verified registry pin until upstream widens its range (#353).
+    if (pkg?.overrides !== undefined) {
+      const runtime = `${SRT_PACKAGE}@${srtVersion}`;
+      const zod = pkg.overrides?.[runtime]?.zod;
+      const resolved = resolveInLock(packages, `node_modules/${SRT_PACKAGE}`, 'zod');
+      if (typeof zod !== 'string' || !/^\d+\.\d+\.\d+$/.test(zod) || !sameDeps(pkg.overrides, { [runtime]: { zod } }) || packages[resolved]?.version !== zod) {
+        problems.push(`package.json: overrides may only pin ${runtime}'s zod to its exact locked registry version`);
+      }
+    }
     const srt = packages[`node_modules/${SRT_PACKAGE}`];
     if (!srt) problems.push(`package-lock.json: has no node_modules/${SRT_PACKAGE}`);
     else if (srt.version !== srtVersion) problems.push(`package-lock.json: locks ${SRT_PACKAGE} ${srt.version}, not ${srtVersion}`);

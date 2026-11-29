@@ -107,3 +107,7 @@ policy variables a worker carries). An
 interactive agent with a shell can run those commands, and the host's
 permission prompts are what stand between it and a run (issue #111). Skills with `disable-model-invocation: true` still cannot be
 preloaded into subagents; the four model-invocable ones can.
+
+## Sandbox Runtime's Zod dependency (#353)
+
+Sandbox Runtime 0.0.83 imports the `zod/v3` compatibility API and declares a 3.x dependency. Both Orbit npm roots override that runtime's Zod dependency to 4.6.7, which includes the v3 API and the [upstream collection-validation fix](https://github.com/colinhacks/zod/pull/6652). The payload validator checks the override against the installed dependency’s lockfile entry. Revisit the override when updating Sandbox Runtime. [Upstream dependency discussion](https://github.com/anthropics/sandbox-runtime/issues/843)

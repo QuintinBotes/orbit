@@ -267,6 +267,23 @@ describe('plugin payload (ADR 0006, P9)', () => {
     }
   });
 
+  it('ships a patched Zod distribution and validates sandbox settings through the v3 API', async () => {
+    for (const dir of [root, plugin]) {
+      const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8'));
+      const versions = Object.entries(lock.packages).filter(([name]) => name.endsWith('/zod')).map(([, pkg]) => (pkg as { version: string }).version);
+      expect(versions.length, dir).toBeGreaterThan(0);
+      for (const version of versions) {
+        expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+        const [major, minor, patch] = version.split('.').map(Number);
+        expect(major! > 4 || (major === 4 && (minor! > 6 || (minor === 6 && patch! >= 6))), version).toBe(true);
+      }
+    }
+    const { SandboxRuntimeConfigSchema } = await import('@anthropic-ai/sandbox-runtime');
+    const settings = { network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] } };
+    expect(SandboxRuntimeConfigSchema.safeParse(settings).success).toBe(true);
+    expect(SandboxRuntimeConfigSchema.safeParse({ ...settings, network: { allowedDomains: 1 } }).success).toBe(false);
+  });
+
   it('holds only the allowed files, and a package whose only dependency is srt at the verified version', async () => {
     const { payloadProblems } = await import('../../../scripts/check-plugin.mjs');
     expect(payloadProblems(plugin)).toEqual([]);
@@ -307,6 +324,14 @@ describe('plugin payload (ADR 0006, P9)', () => {
     const pin = copy();
     edit(pin, 'package.json', (j) => { j.dependencies['@anthropic-ai/sandbox-runtime'] = '^0.0.83'; });
     expect(payloadProblems(pin).join('\n')).toMatch(/sandbox-runtime/);
+
+    const overrides = copy();
+    edit(overrides, 'package.json', j => { j.overrides.unrelated = '1.0.0'; });
+    expect(payloadProblems(overrides).join('\n')).toMatch(/overrides/);
+
+    const stalePin = copy();
+    edit(stalePin, 'package-lock.json', j => { j.packages['node_modules/zod'].version = '3.25.76'; });
+    expect(payloadProblems(stalePin).join('\n')).toMatch(/exact locked registry version/);
 
     const extraDep = copy();
     edit(extraDep, 'package.json', (j) => { j.dependencies.yaml = '2.9.1'; });
