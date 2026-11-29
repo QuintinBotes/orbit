@@ -465,7 +465,7 @@ export const MIGRATIONS: readonly string[] = [
     reason TEXT, observed_at INTEGER NOT NULL
   ) STRICT;
   CREATE TABLE delivery_refreshes (
-    pr_url TEXT PRIMARY KEY, started_at INTEGER NOT NULL
+    pr_key TEXT PRIMARY KEY, started_at INTEGER NOT NULL
   ) STRICT;
   `,
 ];

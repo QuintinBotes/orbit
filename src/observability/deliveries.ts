@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { readJsonIfExists, atomicWriteJson } from '../core/fsx.ts';
+import { sha256 } from '../core/hash.ts';
 import { isOrbitError } from '../core/errors.ts';
 import { GhCliClient } from '../delivery/github.ts';
 import type { DeliveryObservation, DeliveryState, DeliveredPull } from '../delivery/history.ts';
@@ -64,16 +65,18 @@ export async function refreshDeliveries(db: OrbitDb, repo: string, window: Metri
     }
     if (!receipt?.pr) continue;
     const delivery = { number: receipt.pr.number, url: receipt.pr.url, commit: receipt.commit, tree: receipt.tree, base: run.base_revision };
-    const group = groups.get(delivery.url) ?? [];
+    // The scheduler needs only an equality key. Keep repository and account names out of this table.
+    const key = sha256(delivery.url.toLowerCase().replace(/\/$/, ''));
+    const group = groups.get(key) ?? [];
     group.push({ run, delivery });
-    groups.set(delivery.url, group);
+    groups.set(key, group);
   }
   const drafts: string[] = [];
-  for (const [url, group] of groups) {
+  for (const [prKey, group] of groups) {
     if (options.stopping?.()) break;
     // Claim a daily service read before network I/O, including across controller restarts.
-    const claim = db.run(`INSERT INTO delivery_refreshes(pr_url,started_at) VALUES(?,?)
-      ON CONFLICT(pr_url) DO UPDATE SET started_at=excluded.started_at WHERE started_at <= ?`, url, now, options.daily ? now - DAY : now);
+    const claim = db.run(`INSERT INTO delivery_refreshes(pr_key,started_at) VALUES(?,?)
+      ON CONFLICT(pr_key) DO UPDATE SET started_at=excluded.started_at WHERE started_at <= ?`, prKey, now, options.daily ? now - DAY : now);
     if (!claim.changes) continue;
     const cached = new Map<string, DeliveryObservation>();
     for (const {run, delivery} of group) {
@@ -94,7 +97,7 @@ export async function refreshDeliveries(db: OrbitDb, repo: string, window: Metri
         run.id, fact?.state ?? 'unknown', fact?.head ?? null, fact?.merge ?? null, fact?.edits ?? null, fact?.edited == null ? null : Number(fact.edited), fact?.revert ?? null, reason, now);
       if (saved.changes && fact?.state === 'reverted' && fact.revert) {
         const path = join(repo, '.orbit', 'runs', 'retro-drafts', run.id + '-revert.json');
-        const link = url.replace(/\/pull\/\d+\/?$/, '/commit/' + fact.revert);
+        const link = delivery.url.replace(/\/pull\/\d+\/?$/, '/commit/' + fact.revert);
         atomicWriteJson(path, { orbit_version: run.version, ref: run.id, trial_id: run.id, found_by: 'revert', link }, 0o600);
         drafts.push(path);
       }

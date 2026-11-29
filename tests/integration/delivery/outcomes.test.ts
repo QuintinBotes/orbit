@@ -60,6 +60,7 @@ describe('delivered pull request outcomes (#307)', () => {
     expect(existsSync(join(l.repo,'docs','scorecards','false-dones.json'))).toBe(false);
     expect(db.all('SELECT * FROM route_outcomes')).toEqual(original);
     expect(JSON.stringify(db.all('SELECT * FROM delivery_outcomes'))).not.toContain('reviewer');
+    expect(JSON.stringify(db.all('SELECT * FROM delivery_refreshes'))).not.toContain('acme');
     const text = await l.cli(['stats'], {seams:{deliveryReader:read}});
     expect(text.out).toContain('fake/model');
     expect(text.out).toContain(ids[0] + ': not-measured');
