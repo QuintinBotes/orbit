@@ -497,6 +497,7 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     roles: { implementer: [implementer([SRC_REGRESSION, TEST_TEXT]), implementer([])], verifier: [REGRESSION_DIAGNOSIS] },
     expect: { state: 'EXHAUSTED', failureClass: 'model', attempts: 2, reason: 'the failing checks were run twice', decisions: ['repair.same-tree-recheck', 'repair.non-progress'] },
   },
+  verificationFixture('retro-existing-check-collision', 357, 'retro refuses an existing branch that contains a different check of the same name', 'tests/unit/cli/retro.test.ts', 'same name with a different command'),
   verificationFixture('watchdog-current-millisecond', 286, 'a check printing during the current clock tick stays active', 'tests/unit/recovery/watchdog.test.ts', 'a check still writing'),
   verificationFixture('trial-exit-without-report', 342, 'a failed review with no report identifies the failed stage and checks for a posted review', 'tests/unit/scripts/review-voice-workflow.test.ts', 'keeps a CLI crash red'),
   verificationFixture('offline-dotnet-targeting-pack', 343, 'the offline console fixture targets the framework supplied by the SDK', 'tests/integration/evidence/toolchains-sandbox.int.test.ts', 'uses SDK .* as its sole framework input'),

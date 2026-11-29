@@ -507,6 +507,20 @@ describe('orbit retro: an approved check is added to the configuration on a bran
     expect(findDecision(d.db(), 'check:review-dispute:open_findings')?.decision).toBe('drafted');
   });
 
+  it('keeps the draft pending if a branch has a check of the same name with a different command', async () => {
+    const d = disputed();
+    git(d, 'switch', '-qc', 'orbit/retro/check-lint');
+    writeFileSync(join(d.repo, '.orbit/config.yaml'), CONFIG + '  lint:\n    command: [npm, test]\n    category: test\n');
+    git(d, 'add', '.orbit/config.yaml');
+    git(d, 'commit', '-qm', 'a different check with the same name');
+    const existing = git(d, 'rev-parse', 'HEAD');
+    git(d, 'switch', '-q', 'main');
+    const result = await run(d, fake(true));
+    expect(result.code).toBe(1);
+    expect(findDecision(d.db(), 'check:review-dispute:open_findings')?.decision).toBe('drafted');
+    expect(git(d, 'rev-parse', 'orbit/retro/check-lint')).toBe(existing);
+  });
+
   it('a yes to a second proposal of the same check finds it on the branch the first yes made', async () => {
     const d = disputed();
     // Another review-dispute signature proposes the same missing check.

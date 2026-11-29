@@ -138,12 +138,6 @@ export async function applyCheckOnBranch(ctx: CliContext, repo: string, baseBran
   const branch = checkBranch(check);
   return withRetroIndex(ctx, repo, async git => {
     const base = await git(['rev-parse', '--verify', `refs/heads/${baseBranch}^{commit}`]);
-    // A yes to another proposal of the same check already made the branch (each review-dispute signature proposes it).
-    const made = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).catch(() => null);
-    if (made !== null) {
-      const onBranch = await git(['show', `${made}:${CONFIG_RELATIVE_PATH}`]).catch(() => '');
-      if (parseDocument(onBranch).hasIn(['checks', check.id])) return { branch, commit: made };
-    }
     // The configuration as the base branch holds it; one never committed is taken from the checkout.
     const text = await git(['show', `${base}:${CONFIG_RELATIVE_PATH}`]).catch(() => readFileSync(join(repo, CONFIG_RELATIVE_PATH), 'utf8'));
     return commitFile(git, base, branch, CONFIG_RELATIVE_PATH, withCheck(text, check), `Add the check ${check.id}, proposed by orbit retro`);
