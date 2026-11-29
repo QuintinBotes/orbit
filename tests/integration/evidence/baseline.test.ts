@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { installDependencies, runBaseline } from '../../../src/evidence/baseline.ts';
 import { listCheckRuns, listFailures } from '../../../src/evidence/store.ts';
+import { processStartTime } from '../../../src/core/proc.ts';
 import { systemClock } from '../../../src/core/clock.ts';
 import { NoIsolation } from '../../../src/isolation/none.ts';
 import { recordingIsolation } from './harness.ts';
@@ -372,5 +373,88 @@ describe.skipIf(!npmProbe)(npmProbe ? 'dependency install from the lockfile' : '
     const again = await runBaseline(baselineInput(t, project, head, run));
     expect(again.report.checks.map((c) => [c.checkId, c.status])).toEqual([['probe', 'PASSED']]);
     expect(listCheckRuns(run.db, { runId: run.runId, candidateId: null, checkId: 'orbit-install', rootsOnly: true })).toHaveLength(2);
+  });
+});
+
+describe('shared measurements (#267)', () => {
+  it('concurrent runs measure once, keep their own policy binding and name the measuring run', async () => {
+    const t = tempRoot();
+    const r = makeRepo(t.root);
+    const checks = [nodeCheck('unit', 'setTimeout(() => console.log("done"), 150)')];
+    const first = makeRun(t.root, r.repo, checks, { runId: 'orb-first' });
+    const second = makeRun(t.root, r.repo, checks, { runId: 'orb-second' });
+    cleanups.push(() => first.db.close(), () => second.db.close(), () => t.remove());
+    const outcomes = await Promise.all([first, second].map(run => runBaseline(baselineInput(t, r.repo, r.base, run))));
+    const measured = outcomes.find(o => !o.reused)!;
+    const reused = outcomes.find(o => o.reused);
+    expect(reused?.report).toMatchObject({ complete: true, reusedFrom: { runId: measured.report.runId, policyHash: measured.report.policyHash } });
+    const consumer = measured.report.runId === first.runId ? second : first;
+    expect(reused!.report.policyHash).toBe(consumer.policyHash);
+    expect(reused!.report.runId).toBe(consumer.runId);
+    expect(first.policyHash).not.toBe(second.policyHash);
+    expect(listCheckRuns(consumer.db, {runId: consumer.runId})).toHaveLength(0);
+    expect(JSON.parse(readFileSync(join(consumer.runDir, 'baseline.json'), 'utf8'))).toEqual(reused!.report);
+    expect(consumer.db.get("SELECT 1 FROM events WHERE run_id = ? AND type = 'baseline.reused'", consumer.runId)).toBeTruthy();
+  });
+
+  it('replaces a cancelled, incomplete, damaged, or abandoned measurement', async () => {
+    const t = tempRoot();
+    const r = makeRepo(t.root);
+    const defs = [nodeCheck('unit', 'console.log("passed")')];
+    cleanups.push(() => t.remove());
+    const input = (id: string) => {
+      const run = makeRun(t.root, r.repo, defs, { runId: id });
+      cleanups.unshift(() => run.db.close());
+      return baselineInput(t, r.repo, r.base, run);
+    };
+    const cancelled = input('orb-cancelled');
+    const aborted = await runBaseline({ ...cancelled, signal: AbortSignal.abort() });
+    expect(aborted.report.complete).toBe(false);
+    expect(cancelled.db.get('SELECT 1 FROM baseline_measurements')).toBeUndefined();
+    const first = input('orb-measured');
+    expect((await runBaseline(first)).reused).toBe(false);
+    writeFileSync(join(first.runDir, 'baseline.json'), '{"complete":true}');
+    const second = input('orb-recovered');
+    expect((await runBaseline(second)).reused).toBe(false);
+    // A controller that disappeared after claiming left an unpublished row.
+    second.db.run('UPDATE baseline_measurements SET digest = NULL, pid = ?, proc_start = ?', process.pid, 'previous incarnation');
+    const third = input('orb-reclaimed');
+    const recovered = await runBaseline(third);
+    expect(recovered.reused).toBe(false);
+    expect(recovered.results.map(c => c.status)).toEqual(['PASSED']);
+  });
+
+  it('cancels a waiting consumer without taking the live producer’s claim', async () => {
+    const t = tempRoot();
+    const r = makeRepo(t.root);
+    const defs = [nodeCheck('unit', 'process.exit(0)')];
+    const owner = makeRun(t.root, r.repo, defs, { runId: 'orb-owner' });
+    const waiter = makeRun(t.root, r.repo, defs, { runId: 'orb-waiter' });
+    cleanups.push(() => owner.db.close(), () => waiter.db.close(), () => t.remove());
+    await runBaseline(baselineInput(t, r.repo, r.base, owner));
+    owner.db.run('UPDATE baseline_measurements SET digest = NULL, pid = ?, proc_start = ?', process.pid, processStartTime(process.pid));
+    const outcome = runBaseline(baselineInput(t, r.repo, r.base, waiter));
+    while (!waiter.db.get("SELECT 1 FROM events WHERE run_id = ? AND type = 'baseline.waiting'", waiter.runId)) await sleep(10);
+    waiter.db.run('UPDATE runs SET cancel_requested = 1 WHERE id = ?', waiter.runId);
+    expect((await outcome).report.complete).toBe(false);
+    expect(waiter.db.get('SELECT run_id, digest FROM baseline_measurements')).toEqual({ run_id: owner.runId, digest: null });
+    expect(listCheckRuns(waiter.db, { runId: waiter.runId })).toEqual([]);
+  });
+
+  it('measures again for a different selection, policy, or base commit', async () => {
+    const t = tempRoot();
+    const r = makeRepo(t.root);
+    const defs = [nodeCheck('a', 'process.exit(0)'), nodeCheck('b', 'process.exit(0)')];
+    const measure = async (id: string, checkIds: string[], changedPolicy = false) => {
+      const run = makeRun(t.root, r.repo, defs, { runId: id, configure(c) { if (changedPolicy) c.repository.allow_dirty_start = true; } });
+      cleanups.unshift(() => run.db.close());
+      return runBaseline(baselineInput(t, r.repo, 'HEAD', run, { checkIds }));
+    };
+    cleanups.push(() => t.remove());
+    expect((await measure('orb-one', ['a'])).reused).toBe(false);
+    expect((await measure('orb-two', ['a','b'])).reused).toBe(false);
+    expect((await measure('orb-three', ['a'], true)).reused).toBe(false);
+    sh(r.repo, 'commit', '--allow-empty', '-m', 'new commit with the same tree');
+    expect((await measure('orb-four', ['a'])).reused).toBe(false);
   });
 });

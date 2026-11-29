@@ -91,6 +91,21 @@ async function candidateWith(l: Lab, lock: string, name: string): Promise<{ cand
 }
 
 describe('dependency audit at the baseline and dependency gates', () => {
+  it('refreshes registry findings when another run supplied the baseline checks', async () => {
+    const l = lab({});
+    const first = await runBaseline({ ...ctxFor(l), repoRoot: l.repo, baseRev: l.base });
+    expect(first.report.audit!.vulnerabilities[0]!.id).toBe(OLD_ADVISORY);
+    write(join(l.t.root, 'fakebin', 'npm'), FAKE_NPM.replaceAll(OLD_ADVISORY, NEW_ADVISORY), 0o755);
+    const next = makeRun(l.t.root, l.repo, Object.values(l.run.snapshot.config.checks), {
+      runId: 'orb-second-audit', configure(c) { c.dependencies = structuredClone(l.run.snapshot.config.dependencies); },
+    });
+    cleanups.push(() => next.db.close());
+    const second = await runBaseline({ ...ctxFor({ ...l, run: next }), repoRoot: l.repo, baseRev: l.base });
+    expect(second.reused).toBe(true);
+    expect(second.results).toEqual([]);
+    expect(second.report.audit!.vulnerabilities[0]!.id).toBe(NEW_ADVISORY);
+  });
+
   it('records the base revision findings and blocks a candidate that adds a high vulnerability or a disallowed license', async () => {
     const l = lab({});
     const baseline = await runBaseline({ ...ctxFor(l), repoRoot: l.repo, baseRev: l.base, checkoutDir: join(l.t.root, 'baseline') });

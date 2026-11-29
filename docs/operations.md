@@ -1216,3 +1216,9 @@ To upgrade:
 A database written by a newer Orbit is refused with "database is at schema
 version N, newer than this Orbit"; upgrade Orbit rather than editing the file.
 There is no downgrade: restore the backup.
+
+### Baseline reuse between runs
+
+Runs on the same machine share a completed baseline for the same repository, base commit, effective frozen policy, isolation provider and set of checks. A concurrent run waits for the measurement. If its producer exits or the saved measurement is incomplete, pruned or damaged, Orbit measures again. Retention of the producing run also governs its saved baseline and logs.
+
+The consuming run's baseline records both policy snapshot hashes, and its final report names the measuring run. Each run still installs its own working dependencies. When dependency auditing is enabled, Orbit refreshes the registry audit for the consuming run.

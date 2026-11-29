@@ -131,6 +131,7 @@ export interface FinalReport {
   worker_plugins?: WorkerPluginLine[];
   revision: {
     base: string | null;
+    baseline_reused_from?: string;
     candidate: string | null;
     tree: string | null;
     /** The task branch, only when delivery created it: PREFLIGHT chooses the name, which is no branch until then. */
@@ -286,6 +287,9 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
   const findings = listFindings(db, run.id);
   const decisions = listDecisions(db, run.id).map((d) => ({ kind: d.kind, summary: d.summary, at: d.createdAt }));
   const delivery = readJsonIfExists<{ commit: string; branch: string; pr: { number: number; url?: string } | null }>(join(opts.runDir, 'delivery.json'));
+  const baseline = readJsonIfExists<{ runId: string; policyHash: string; baseRevision: string; reusedFrom?: { runId: string } }>(join(opts.runDir, 'baseline.json'));
+  const baselineSource = baseline?.runId === run.id && baseline.policyHash === run.policyHash && (!run.baseRevision || baseline.baseRevision === run.baseRevision)
+    ? baseline.reusedFrom?.runId : undefined;
   const outcomeJson = parseJson<{ branch?: string; commit?: string }>(run.outcomeJson);
 
   let budget: FinalReport['budget'] = null;
@@ -397,6 +401,7 @@ function assembleFinalReport(db: OrbitDb, run: RunRecord, opts: WriteReportOptio
     worker_plugins: plugins.plugins,
     revision: {
       base: run.baseRevision,
+      ...(baselineSource ? { baseline_reused_from: baselineSource } : {}),
       candidate: cand?.commitSha ?? null,
       tree: cand?.treeHash ?? null,
       branch,
@@ -689,7 +694,7 @@ export function renderMarkdown(r: FinalReport): string {
   }
   out.push('## Repairs', '', list(r.repairs.map((x) => `attempt ${x.attempt}: ${x.source} brief${x.fingerprint ? ` for ${x.fingerprint}` : ''}`)), '');
   const rv = r.revision;
-  out.push('## Revision, branch and pull request', '', list([`base: ${rv.base ?? 'none'}`, `candidate: ${rv.candidate ?? 'none'} (tree ${rv.tree ?? 'none'})`, `branch: ${rv.branch ?? 'none'}`, ...(rv.candidate_ref ? [`candidate ref: ${rv.candidate_ref}`] : []), rv.delivered_commit === null && rv.candidate !== null ? `candidate commit (local, not delivered): ${rv.candidate}` : `delivered commit: ${rv.delivered_commit ?? 'none'}`, `pull request: ${rv.pull_request ? `#${rv.pull_request.number}${rv.pull_request.url ? ` ${rv.pull_request.url}` : ''}` : 'none'}`]), '');
+  out.push('## Revision, branch and pull request', '', list([`base: ${rv.base ?? 'none'}`, ...(rv.baseline_reused_from ? [`baseline checks reused from run ${rv.baseline_reused_from}`] : []), `candidate: ${rv.candidate ?? 'none'} (tree ${rv.tree ?? 'none'})`, `branch: ${rv.branch ?? 'none'}`, ...(rv.candidate_ref ? [`candidate ref: ${rv.candidate_ref}`] : []), rv.delivered_commit === null && rv.candidate !== null ? `candidate commit (local, not delivered): ${rv.candidate}` : `delivered commit: ${rv.delivered_commit ?? 'none'}`, `pull request: ${rv.pull_request ? `#${rv.pull_request.number}${rv.pull_request.url ? ` ${rv.pull_request.url}` : ''}` : 'none'}`]), '');
   if (r.budget) {
     const b = r.budget;
     // A session's turns are its model requests, which is what the CLI's --max-turns counts and stops at.

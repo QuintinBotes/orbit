@@ -447,4 +447,14 @@ export const MIGRATIONS: readonly string[] = [
     decided_at     INTEGER
   ) STRICT;
   `,
+  /* 10: one live producer or a digest of the completed baseline in its run's retained artifacts (#267) */ `
+  CREATE TABLE baseline_measurements (
+    key        TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    token      TEXT NOT NULL,
+    pid        INTEGER NOT NULL,
+    proc_start TEXT,
+    digest     TEXT
+  ) STRICT;
+  `,
 ];
