@@ -49,13 +49,13 @@ const DRAFT_DIR = ['runs', 'retro-drafts'] as const;
 
 export interface RetroDeps {
   /** Ask the person; true only for an explicit yes, false for no, null when nobody can be asked (no terminal). */
-  ask(question: string): Promise<boolean | null>;
+  ask: ((question: string) => Promise<boolean | null>) | null;
   /** File the issue; returns its URL. Called only after a yes. */
   send(input: { repo: string; title: string; body: string; cwd: string }): Promise<string>;
 }
 
 /** Asks on the terminal the command runs in; null when stdin or stdout is not one. The question goes to stderr so --json stays clean. */
-export function terminalAsk(ctx: CliContext, input: Readable = process.stdin, output: Writable = process.stderr): RetroDeps['ask'] {
+export function terminalAsk(ctx: CliContext, input: Readable = process.stdin, output: Writable = process.stderr): NonNullable<RetroDeps['ask']> {
   let ended = false;
   return async (question) => {
     if (ended || !ctx.io.stdoutIsTty || (input as { isTTY?: boolean }).isTTY !== true) return null;
@@ -255,7 +255,8 @@ function question(p: RetroProposal, draft: string, issueRepo: string): string {
 }
 
 export async function retroCommand(args: Args, ctx: CliContext): Promise<number> {
-  return runRetro(args, ctx, { ask: terminalAsk(ctx), send: ghSend(ctx) });
+  const ask = ctx.io.stdoutIsTty && process.stdin.isTTY === true ? terminalAsk(ctx) : null;
+  return runRetro(args, ctx, { ask, send: ghSend(ctx) });
 }
 
 export async function runRetro(args: Args, ctx: CliContext, deps: RetroDeps): Promise<number> {
@@ -298,7 +299,7 @@ export async function runRetro(args: Args, ctx: CliContext, deps: RetroDeps): Pr
       const item: RetroProposalReport = { kind: p.kind, failure_class: p.failureClass, signature: p.signature, title: p.title, runs: p.runs.map((r) => r.runId), draft, outcome: 'drafted' };
       out.proposals.push(item);
       // --json owns stdout and a pipe has no person: ask only a person at a terminal.
-      if (wantJson) continue;
+      if (wantJson || !deps.ask) continue;
       try {
         const preview = p.kind === 'standard' ? await standardPreview(repo, p) : null;
         const yes = await deps.ask(preview?.question ?? question(p, draft, issueRepo));

@@ -533,6 +533,15 @@ describe('orbit retro: an approved check is added to the configuration on a bran
     expect(git(d, 'rev-list', '--count', 'main..orbit/retro/check-lint')).toBe('1');
   });
 
+  it('writes a noninteractive standard draft even when the base branch is unavailable for preview', async () => {
+    const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
+    git(d, 'branch', '-m', 'feature-only');
+    const result = await d.cli(['retro']);
+    expect(result.code, result.err).toBe(0);
+    expect(result.out).toContain('no one was asked');
+    expect(findDecision(d.db(), 'standard:review-dispute:open_findings')?.decision).toBe('drafted');
+  });
+
   it('shows the old and new wording before committing one reviewer standard on a separate branch', async () => {
     const d = disputed(`${CONFIG}  lint:\n    command: [npm, run, lint]\n    category: lint\n`);
     const file = '.orbit/reviewer-standards.md';
