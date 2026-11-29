@@ -170,6 +170,19 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     },
   },
   {
+    id: 'shared-preflight-baseline', issue: 267, title: 'a second run delivers on the same base using the first run’s baseline checks',
+    roles: { implementer: [GOOD_IMPLEMENTATION()] },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, first, _row, host) {
+      writeLabScenario(lab, scenario({ implementer: [GOOD_IMPLEMENTATION()] }));
+      const next = await host.run(lab, GOAL);
+      const report = JSON.parse(readFileSync(join(lab.runDir(next.id), 'final.json'), 'utf8')) as FinalReport;
+      const repeated = listCheckRuns(lab.db(), { runId: next.id, candidateId: null }).filter(r => r.checkId === 'unit' || r.checkId === 'lint');
+      return next.state === 'SUCCEEDED' && report.revision.baseline_reused_from === first.id && repeated.length === 0
+        ? [] : ['The second run did not deliver with a traceable shared baseline'];
+    },
+  },
+  {
     id: 'stale-check-results',
     issue: 278,
     title: 'a tracked rewrite before another check blocks preflight on every retry',

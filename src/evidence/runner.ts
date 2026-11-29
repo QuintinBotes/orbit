@@ -445,7 +445,7 @@ function detachError(ctx: Pick<RunnerContext, 'detachSignal'>): OrbitError {
   return new OrbitError('CANCELLED', `check supervision stopped (${why}); running checks are left for the run's next owner to reattach to`, { detached: true });
 }
 
-function cancelRequested(ctx: Pick<RunnerContext, 'db' | 'run' | 'signal'>): boolean {
+export function cancelRequested(ctx: Pick<RunnerContext, 'db' | 'run' | 'signal'>): boolean {
   if (ctx.signal?.aborted) return true;
   const row = ctx.db.get<{ cancel_requested: number }>('SELECT cancel_requested FROM runs WHERE id = ?', ctx.run.id);
   return row?.cancel_requested === 1;

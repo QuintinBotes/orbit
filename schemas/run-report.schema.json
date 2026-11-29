@@ -196,6 +196,7 @@
       "type": "object",
       "required": ["base", "candidate", "tree", "branch", "delivered_commit", "pull_request"],
       "properties": {
+        "baseline_reused_from": { "type": "string", "description": "Run that measured the baseline checks for this base revision and effective policy." },
         "base": { "type": ["string", "null"] },
         "candidate": { "type": ["string", "null"] },
         "tree": { "type": ["string", "null"] },

@@ -15,6 +15,7 @@ import { exceptionExpiryMs } from '../review/resolve.ts';
 import type { OrbitDb } from '../storage/db.ts';
 import { appendEvent } from '../storage/events.ts';
 import { cleanupCandidateCheckout, materializeCandidate } from './candidate.ts';
+import { sharedBaseline } from './shared-baseline.ts';
 import { activeChecksIn, activeChecksReason } from './active-checks.ts';
 import { resolveCommit, treeOf } from './git.ts';
 import { assertRunPolicy, baselineSubject, candidateSubject, INSTALL_CHECK_ID, INSTALL_SCRIPTS_CHECK_ID, runCheckSet, WORKTREE_INSTALL_IDS, worktreeInstallSubject, type CheckSubject, type RunnerContext } from './runner.ts';
@@ -451,6 +452,7 @@ export interface BaselineCheckEntry {
 export interface BaselineReport {
   schema: 'orbit.baseline/1';
   runId: string;
+  reusedFrom?: { runId: string; policyHash: string };
   baseRevision: string;
   baseTree: string;
   /** Policy hash and the sorted check ids this baseline covers: a later call reuses it only for the same policy and set. */
@@ -563,10 +565,39 @@ export async function runBaseline(input: RunBaselineInput): Promise<BaselineOutc
     return { report: prior, results: [], reused: true };
   }
 
+  const collect = () => collectBaseline(input, baseRevision, baseTree, defs, checkIds, sameBase ? prior : null);
+  if (amending) return collect();
+  return sharedBaseline(input, baseRevision, checkIds, collect, async original => {
+    const report: BaselineReport = {
+      ...original, runId: run.id, policyHash: run.policyHash,
+      reusedFrom: { runId: original.runId, policyHash: original.policyHash },
+    };
+    // The registry can publish new advisories for an unchanged lockfile. Refresh just its audit in a clean tree.
+    if (dependencyAuditPolicy(snapshot.config).enabled) {
+      const checkoutDir = input.checkoutDir ?? join(prepareWorkerTmpDir(join(runDir, 'baseline-checkout')), `base-${sha256(run.id).slice(0, 8)}`);
+      await cleanupCandidateCheckout(input.repoRoot, checkoutDir);
+      await materializeCandidate(input.repoRoot, baseRevision, checkoutDir, { readOnly: false });
+      try {
+        report.audit = await runDependencyAudit({ ...input, checkoutDir }, baselineSubject(runDir, baseTree, 'install'));
+        report.auditNotes = baselineAuditNotes(report.audit, dependencyAuditPolicy(snapshot.config));
+      } finally {
+        if (!activeChecksIn(db, run.id, checkoutDir).length) await cleanupCandidateCheckout(input.repoRoot, checkoutDir);
+      }
+    }
+    atomicWriteJson(file, report);
+    db.tx(() => appendEvent(db, run.id, 'baseline.reused', 'controller', { source_run: original.runId, source_policy_hash: original.policyHash, base_revision: baseRevision, checks: checkIds }, clock.now()));
+    return { report, results: [], reused: true };
+  });
+}
+
+async function collectBaseline(input: RunBaselineInput, baseRevision: string, baseTree: string, defs: CheckDefinition[], checkIds: string[], prior: BaselineReport | null): Promise<BaselineOutcome> {
+  const { db, run, snapshot, runDir, clock } = input;
+  const file = join(runDir, BASELINE_FILE);
+  const amending = input.amend !== undefined;
   // A check PREFLIGHT classified on an earlier try at this baseline (its failure carries a classification, ADR 0010) runs
   // again: the person was told to fix the environment, install the program or restore the tool and resume, which the
   // recorded result cannot show. A failure of the code is reused as recorded.
-  const classified = sameBase && Array.isArray(prior.failures) ? prior.failures.filter((f) => f.classification !== undefined && checkIds.includes(f.checkId)).map((f) => f.checkId) : [];
+  const classified = prior && Array.isArray(prior.failures) ? prior.failures.filter((f) => f.classification !== undefined && checkIds.includes(f.checkId)).map((f) => f.checkId) : [];
   const finalBaseRuns = (checkId: string): string[] => listCheckRuns(db, { runId: run.id, candidateId: null, checkId, rootsOnly: true }).filter((r) => isFinalCheckStatus(r.status)).map((r) => r.id);
   const setAside = new Set(classified.flatMap(finalBaseRuns));
   // The checkout below is always made again, so a recorded install, which belongs to the checkout it ran in, runs again
