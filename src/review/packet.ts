@@ -504,7 +504,7 @@ ${(scope.instruction_files_hidden_text ?? []).map((f) => `- hidden text on added
 
 ### Checks
 ${bullet(ev.checks.map((c) => `${c.id}: ${c.status}, exit ${c.exit_code === null ? 'none' : c.exit_code}${c.flaky ? ', flaky (passed only on rerun)' : ''}`), 60, 200)}
-### Test weakening signals
+### Test weakening and test-aware code signals
 ${bullet(scope.weakening_signals.map((w) => `${red(w.path)}: ${w.signal} ${red(oneLine(w.detail, 200))}`), 30, 400)}
 ### Acceptance evidence
 ${bullet(ev.acceptance_evidence.map((a) => `${a.criterion_id}: ${a.status}${a.note ? ` (${red(oneLine(a.note, 200))})` : ''}`), MAX_LIST_ITEMS, 400)}

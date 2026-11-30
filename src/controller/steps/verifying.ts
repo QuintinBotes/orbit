@@ -96,7 +96,7 @@ export async function verifyingStep(ctx: RunContext): Promise<StepResult> {
   }
 
   // 1. Implementation scope: the gate the hooks only assist.
-  let scope = cand.scope ?? (await inspectScope({ repoRoot: ctx.run.repoRoot, baseRev: ctx.run.baseRevision!, candidateRev: cand.commitSha, snapshot: ctx.snapshot, contractAllowedPaths: contract.allowed_paths }));
+  let scope = cand.scope ?? (await inspectScope({ repoRoot: ctx.run.repoRoot, baseRev: ctx.run.baseRevision!, candidateRev: cand.commitSha, snapshot: ctx.snapshot, contractAllowedPaths: contract.allowed_paths, contractTests: contract.acceptance_criteria.flatMap((c) => c.tests ?? []) }));
   if (!cand.scope) setCandidateScope(ctx.db, cand.id, scope);
   let scopeGate = implementationScopeGate(scope, ctx.snapshot, { partner: partnerImplemented(ctx) });
   const authorizedOnceNotes: string[] = [];

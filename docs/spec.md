@@ -708,6 +708,17 @@ A check whose id is exactly `simplicity` or starts `simplicity-` (case-sensitive
 - **Planner input.** On a run started from an issue labelled `simplify`, with the check configured, the planner's prompt carries the output of `unknot map` and `unknot diagnose --json <allowed paths>` run in the run's own worktree (never the user's checkout; the state stays in the ignored `.unknot/state`), limited to findings in `scope.allowed_paths` (at most ten, in Unknot's rank order), as a marked untrusted block that is advisory: it grants nothing, and the contract and the checks decide. If Unknot gives nothing the prompt is unchanged.
 - **Off by default.** No simplicity check is defined unless the policy defines one (the starter lists a commented example); the planner input needs both that check and the label. The fail-before probe never runs the gate: a probe tree has no base of its own to compare with. No model is called by either.
 
+### Test-aware production code
+
+The other way to make a weak proof pass is production code that knows it is under test (issue #325, [ADR 0023](decisions/0023-test-aware-signals.md)). Scope inspection looks at the lines a candidate adds to JavaScript/TypeScript, Python and Go files that are no test, test support or runner configuration, and raises model-free signals:
+
+- `test-env-branch`: a condition on a test-runner marker (`NODE_ENV === 'test'`, `process.env.VITEST`, `JEST_WORKER_ID`, `'pytest' in sys.modules`, `PYTEST_CURRENT_TEST`, `testing.Testing()` and the like).
+- `test-import-in-source`: an import of a test file or a test framework.
+- `equality-override`: a new `__eq__`, `__ne__`, `equals`, `valueOf` or Go `Equal` on a type a mapped test uses.
+- `literal-from-test`: a string or number literal of at least 8 characters that the added line compares (`===`, `case`, `in`) and that a mapped test, or a test the candidate adds, holds in an assertion.
+
+Each signal names its file and line and joins the weakening signals: the evidence report needs review (INCOMPLETE), the Inquisition's oracle-weakening challenge records each by name, and the reviewer's packet lists it beside them. Lines the base already has raise nothing. They are signals, not verdicts: a repair that removes the code, or a recorded decision, clears them.
+
 ### Completion proof
 
 Every mandatory criterion needs explicit evidence. Passing unit tests alone does not prove an entire user journey. Model review cannot replace reproducible checks. Missing execution evidence must be labeled unverified.

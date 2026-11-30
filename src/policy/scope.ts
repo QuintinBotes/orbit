@@ -25,6 +25,7 @@ import { BUILTIN_PROTECTED_PATHS, INSTRUCTION_FILE_GLOBS } from './builtin.ts';
 import { compileGlobs, globsName } from './globs.ts';
 import { gitTreeReader, loadTestLayout } from './test-files.ts';
 import { detectWeakening, type WeakeningInput } from './weakening.ts';
+import { detectTestAware, type TestText } from './test-aware.ts';
 
 export interface ScopeInput {
   repoRoot: string;
@@ -38,6 +39,8 @@ export interface ScopeInput {
    * both the policy's allowed_paths and these to be in scope.
    */
   contractAllowedPaths?: readonly string[];
+  /** The contract's mapped tests (criteria's `tests`): the test-aware signals compare production changes with them (issue #325). */
+  contractTests?: readonly string[];
 }
 
 const LOCKFILES = new Set([
@@ -142,7 +145,15 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
   const weakeningInputs: WeakeningInput[] = changes.map((c) => ({ path: c.path, status: c.status, diff: diffs.get(c.path) ?? '' }));
   // Which changed files are tests depends on project files of both trees (.NET test projects, Rust crates; ADR 0011).
   const testLayout = await loadTestLayout(gitTreeReader(async (args) => (await git(repoRoot, [...args])).toString('utf8')), base, cand, changes.map((c) => c.path));
-  const weakening = detectWeakening(weakeningInputs, testLayout);
+  const mapped: TestText[] = [];
+  for (const p of new Set(input.contractTests ?? [])) {
+    try {
+      mapped.push({ path: p, lines: (await git(repoRoot, ['cat-file', 'blob', `${cand}:${p}`])).toString('utf8').split('\n') });
+    } catch {
+      // A mapped test the candidate does not have holds no expected value.
+    }
+  }
+  const weakening = [...detectWeakening(weakeningInputs, testLayout), ...detectTestAware(weakeningInputs, testLayout, mapped)];
 
   let history: Pick<ScopeReport, 'cochange_missing' | 'cochange_unavailable'> = {};
   if (config.repo_map?.history) {

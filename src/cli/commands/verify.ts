@@ -97,7 +97,7 @@ export async function verifyCandidate(rc: RunContext): Promise<VerifyOutcome> {
   if (!rc.run.baseRevision) throw new OrbitError('TRANSITION_INVALID', `run ${rc.run.id} has no base revision; preflight did not finish`);
   const snapshot = rc.snapshot;
 
-  const scope = cand.scope ?? (await inspectScope({ repoRoot: rc.run.repoRoot, baseRev: rc.run.baseRevision, candidateRev: cand.commitSha, snapshot, contractAllowedPaths: contract.allowed_paths }));
+  const scope = cand.scope ?? (await inspectScope({ repoRoot: rc.run.repoRoot, baseRev: rc.run.baseRevision, candidateRev: cand.commitSha, snapshot, contractAllowedPaths: contract.allowed_paths, contractTests: contract.acceptance_criteria.flatMap((c) => c.tests ?? []) }));
 
   const checkoutDir = join(runWorktreeRoot(rc), `verify-${cand.seq}`);
   await cleanupCandidateCheckout(rc.run.repoRoot, checkoutDir).catch(() => {});
