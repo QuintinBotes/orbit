@@ -89,6 +89,15 @@ describe('delivered pull request outcomes (#307)', () => {
     expect(db.get('SELECT state FROM delivery_outcomes WHERE run_id=?',id)).toEqual({state:'merged-as-delivered'});
   });
 
+  it('keeps a known outcome through a later failed read and drafts a revert only once', async () => {
+    const l = lab(), id = seed(l,5), db = l.db();
+    const first = await refreshDeliveries(db,l.repo,{},4000,fakeReader);
+    expect(first).toHaveLength(1);
+    expect(await refreshDeliveries(db,l.repo,{},5000,fakeReader)).toEqual([]);
+    await refreshDeliveries(db,l.repo,{},6000,async () => { throw new OrbitError('PROVIDER_TRANSIENT','rate limited'); });
+    expect(db.get('SELECT state,revert_sha FROM delivery_outcomes WHERE run_id=?',id)).toEqual({state:'reverted',revert_sha:tip});
+  });
+
   it('distinguishes additional commits from equivalent rebased patches on a changed base', async () => {
     const d = { url: url(3), number: 3, commit: head, tree, base };
     const patch = (line: string) => 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-before\n+' + line + '\n';

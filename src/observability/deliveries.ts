@@ -90,12 +90,15 @@ export async function refreshDeliveries(db: OrbitDb, repo: string, window: Metri
         // gh error text may include names, response bodies, or local paths. Persist only its fixed code.
         reason = isOrbitError(e) ? e.code : 'UNREADABLE';
       }
+      const previous = db.get<{ state: string }>('SELECT state FROM delivery_outcomes WHERE run_id = ?', run.id);
       const saved = db.run(`INSERT INTO delivery_outcomes(run_id,state,head_sha,merge_sha,added_commits,edited,revert_sha,reason,observed_at)
         VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET state=excluded.state,head_sha=excluded.head_sha,
         merge_sha=excluded.merge_sha,added_commits=excluded.added_commits,edited=excluded.edited,revert_sha=excluded.revert_sha,
-        reason=excluded.reason,observed_at=excluded.observed_at WHERE observed_at <= excluded.observed_at`,
+        reason=excluded.reason,observed_at=excluded.observed_at WHERE observed_at <= excluded.observed_at
+        AND NOT (excluded.state = 'unknown' AND delivery_outcomes.state <> 'unknown')`,
         run.id, fact?.state ?? 'unknown', fact?.head ?? null, fact?.merge ?? null, fact?.edits ?? null, fact?.edited == null ? null : Number(fact.edited), fact?.revert ?? null, reason, now);
-      if (saved.changes && fact?.state === 'reverted' && fact.revert) {
+      // A failed read never erases a known outcome; a draft is written once, when the revert is first seen.
+      if (saved.changes && fact?.state === 'reverted' && fact.revert && previous?.state !== 'reverted') {
         const path = join(repo, '.orbit', 'runs', 'retro-drafts', run.id + '-revert.json');
         const link = delivery.url.replace(/\/pull\/\d+\/?$/, '/commit/' + fact.revert);
         atomicWriteJson(path, { orbit_version: run.version, ref: run.id, trial_id: run.id, found_by: 'revert', link }, 0o600);
