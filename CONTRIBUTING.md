@@ -46,7 +46,10 @@ npm run check:dist          # fails if the committed bundle is stale
 
 A pull request into `next` does not need to commit the bundle or the plugin
 copies of the documentation (`plugin/CHANGELOG.md`, `plugin/docs/`), so `next`
-may carry a stale bundle between releases. The release pull request rebuilds
+may carry a stale bundle between releases. One exception: a new file under
+`docs/` (a decision record, say) needs its copy under `plugin/docs/` in the same
+pull request, because the plugin test checks on every branch that each
+documentation path exists there; existing copies may stay stale. The release pull request rebuilds
 them (step 3 of Releasing), and `check:dist` runs on `main` (pushes and pull
 requests into it) and in `release.yml` on the tag.
 
