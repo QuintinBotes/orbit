@@ -24,7 +24,7 @@ import type { ProviderAdapter, TaskHandle, TaskResult, TaskSpec, UsageReport, Wo
 import { claudeModelRequests, claudeSessionId, type ClaudeTaskResult } from '../adapters/claude-transcript.ts';
 import { archiveAttempt, handleFromWorkerDir, LAUNCH_FILE, readLogLines } from '../adapters/supervise.ts';
 import { LOG_FILE, readExitRecord } from '../adapters/shim.ts';
-import { renderSystemPrompt, ROLE_OUTPUT_KIND } from '../adapters/prompt.ts';
+import { renderSystemPrompt, withOwnerNotes, ROLE_OUTPUT_KIND } from '../adapters/prompt.ts';
 import { MODEL_OUTPUT_SCHEMAS } from '../contract/model-outputs.ts';
 import { PROVIDER_HOSTS, prepareWorkerTmpDir, profileForWorker, workerAllowedHosts, workerTmpDir } from '../isolation/profiles.ts';
 import { detectToolchains, freshWorkerScratch, prepareToolchainLayout, prepareWorkerScratch, toolchainLayout } from '../isolation/toolchains.ts';
@@ -45,6 +45,7 @@ import { homeOf, toolchainCacheRootFor, type RunContext } from './context.ts';
 import { assertLeaseHeld } from './run-store.ts';
 import { activeOverlayFor } from './knowledge-hooks.ts';
 import { ingestWorkerDenials } from './denials.ts';
+import { ownerNotes } from './owner-notes.ts';
 
 export interface WorkerRequest {
   role: WorkerRole;
@@ -258,7 +259,7 @@ function taskSpec(ctx: RunContext, w: WorkerRecord, req: WorkerRequest): TaskSpe
     effort: w.effort,
     cwd: req.cwd,
     workerDir: w.workerDir,
-    prompt: req.prompt(w.id),
+    prompt: NOTE_ROLES.has(w.role) ? withOwnerNotes(req.prompt(w.id), ownerNotes(ctx.db, ctx.run.id)) : req.prompt(w.id),
     systemPrompt: systemPromptFor(ctx, w.role),
     outputSchema: req.outputSchema ?? schemaFor(w.role),
     readOnly: req.readOnly,
@@ -274,6 +275,9 @@ function taskSpec(ctx: RunContext, w: WorkerRecord, req: WorkerRequest): TaskSpe
     ...(req.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: req.maxBudgetUsd }),
   };
 }
+
+/** The roles a note is for (issue #310): a session reads every note recorded before it started, and a running one is not interrupted. */
+const NOTE_ROLES: ReadonlySet<string> = new Set(['planner', 'implementer', 'verifier', 'reviewer']);
 
 /**
  * The turn cap a new session of `role` starts with: the 75th percentile of the turns successful sessions of the same

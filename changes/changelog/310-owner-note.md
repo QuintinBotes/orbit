@@ -1,0 +1,2 @@
+section: Changes
+`orbit tell <run-id> <text>` adds a note to a run that is still going, without cancelling it. The next planner, implementer, verifier or reviewer session reads every note in its prompt; the running session is not interrupted and the frozen policy does not change. `--criterion` adds a mandatory criterion through the contract amendment path, which needs its own proof before delivery. Notes show in `orbit status`, `orbit timeline` and the final report, and are not accepted from pull request comments. (#310)

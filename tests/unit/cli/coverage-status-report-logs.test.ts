@@ -54,6 +54,7 @@ function status(over: Partial<RunStatus> = {}): RunStatus {
     budgets: null,
     workers: { active: [], counts: {} },
     questions: { open: [], answered: 0 },
+    owner_notes: [],
     ...over,
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAmendment, assessAmendment, baselineExceptionProposal, type AmendmentChange, type AmendmentProposal } from '../../../src/contract/amend.ts';
+import { applyAmendment, assessAmendment, baselineExceptionProposal, ownerCriterionProposal, type AmendmentChange, type AmendmentProposal } from '../../../src/contract/amend.ts';
 import { isOrbitError, type OrbitError, type OrbitErrorCode } from '../../../src/core/errors.ts';
 import type { ContractAmendment, GoalContract } from '../../../src/contract/types.ts';
 import { contract, snapshot, uiConfig } from './fixtures.ts';
@@ -347,5 +347,36 @@ describe('accept_baseline_failure (a pre-existing failure the contract accepts)'
     const { readFileSync } = await import('node:fs');
     const schema = readFileSync(new URL('../../../schemas/inquisitor-output.schema.json', import.meta.url), 'utf8');
     expect(schema).not.toContain('accept_baseline_failure');
+  });
+});
+
+describe('ownerCriterionProposal: orbit tell --criterion (issue #310)', () => {
+  it('adds one mandatory criterion with the next id and no approval needed, leaving every other criterion as it was', () => {
+    const { snap, c } = setup();
+    const p = ownerCriterionProposal('  Exports keep the column order.  ', 'alice', c.required_check_ids);
+    expect(p.change).toEqual({ op: 'add_criterion', statement: 'Exports keep the column order.', proof: ['A test or check that fails unless: Exports keep the column order.'], mandatory: true, ui: false, check_ids: c.required_check_ids });
+    expect(assessAmendment(c, p, { snapshot: snap }).approvalReasons).toEqual([]);
+    const { contract: next, record } = applyAmendment(c, p, { snapshot: snap, approvedBy: HUMAN });
+    expect(next.acceptance_criteria.slice(0, -1)).toEqual(c.acceptance_criteria);
+    expect(next.acceptance_criteria.at(-1)).toMatchObject({ id: 'AC-4', mandatory: true, check_ids: c.required_check_ids });
+    expect(next.required_check_ids).toEqual(c.required_check_ids);
+    expect(next.allowed_paths).toEqual(c.allowed_paths);
+    expect(next.delivery).toEqual(c.delivery);
+    // The new criterion is what has to be verified again; nothing is removed or weakened.
+    expect(record).toMatchObject({ field: 'acceptance_criteria', old_value: null, approval_required: false });
+    expect(record.affected_verification[0]).toBe('AC-4');
+    expect(record.evidence).toContain('alice');
+  });
+
+  it('can cite only checks the policy defines', () => {
+    const { snap, c } = setup();
+    expect(() => applyAmendment(c, ownerCriterionProposal('Deploys pass.', 'alice', ['deploy-prod']), { snapshot: snap, approvedBy: HUMAN })).toThrow(/not defined by the policy/);
+  });
+
+  it('never reuses the id of a criterion an earlier amendment removed', () => {
+    const { snap, c } = setup();
+    const removed = applyAmendment(c, proposal({ op: 'remove_criterion', criterion_id: 'AC-3' }), { snapshot: snap, approvedBy: HUMAN });
+    const { contract: next } = applyAmendment(removed.contract, ownerCriterionProposal('Exports keep the column order.', 'alice', []), { snapshot: snap, history: [removed.record] });
+    expect(next.acceptance_criteria.map((ac) => ac.id)).toEqual(['AC-1', 'AC-2', 'AC-4']);
   });
 });

@@ -230,6 +230,7 @@ Every command accepts `--repo <dir>`, `--json` and `--help`.
 | `orbit pause <run-id>` | none |
 | `orbit resume <run-id>` | `--foreground`, or `--detach` (leave it to the service); with neither it needs a live controller (the service, or the foreground controller that owns the run) and otherwise refuses without changing anything, or drives the run itself on a terminal. `--force`, `--policy <path>` |
 | `orbit cancel <run-id>` | `--wait <seconds>` |
+| `orbit tell <run-id> <text \| ->` | `--by <name>` (models and workers cannot tell), `--criterion <statement>` (a mandatory criterion instead of a note); `-` reads the note from stdin |
 | `orbit report <run-id>` | `--interim`; `orbit report --learning` takes no run id |
 | `orbit export <run-id> --otel` | `--out <file>` (default: standard output); see [Exports and published schemas](#exports-and-published-schemas) |
 | `orbit questions <run-id>` | `--all` includes answered and withdrawn questions |
@@ -870,6 +871,7 @@ Logs are redacted before they are stored. Add patterns of your own with
 orbit pause <run-id>      # durable; workers keep running and are collected on resume
 orbit resume <run-id>
 orbit cancel <run-id>     # durable, works for blocked and ownerless runs; --wait <seconds>
+orbit tell <run-id> "use the existing date helper"   # a note for the next worker session
 ```
 
 Each request is written to the state database first, so it survives a
@@ -885,6 +887,29 @@ at once and invalidates the evidence it affects, so a resumed run verifies the
 candidate again before it is reviewed; `Reject` closes the amendment and leaves
 the contract unchanged. `resume --force` continues even though material
 questions are open; use it knowingly.
+
+**Telling a running run something.** `orbit tell <run-id> <text>` (or `-` to
+read the text from stdin) records a note from you as an `owner.note` decision,
+with `--by` (your user name by default) and the time, on a run that has not
+finished. Every planner, implementer, verifier and reviewer session that starts
+after it carries every note, oldest first, in an "Owner instructions" section
+at the end of its prompt; a session already running is not interrupted. A note
+changes nothing else: the frozen policy (scope, protected paths, checks,
+network, budgets and delivery) stays as it is, so a worker that acts on a note
+outside it is denied as before, and a note on a `BLOCKED` run does not answer
+its questions (`orbit decide` does). `orbit tell <run-id> --criterion
+"<statement>"` adds a mandatory criterion instead, through the contract
+amendment path, recorded as approved by you: it cites the contract's required
+checks, invalidates the run's evidence like any amendment, and the run cannot
+deliver until the criterion has its own proof. That proof, a test that fails
+before the change and passes after it, relies on `verification.fail_before:
+required` (the default); under other settings the criterion can be met by
+checks that already pass. It can only add a criterion,
+never remove or weaken one, and needs a run that has a contract. A finished run
+refuses both and changes nothing, and so does a worker process. Notes show in
+`orbit status`, `orbit timeline` and the final report under decisions,
+redacted. A note cannot be given from a pull request comment: a `/orbit tell`
+line there is ignored and recorded as `remote.tell.ignored`.
 
 **A block that comes from the frozen policy cannot be cleared by resuming.** A
 run keeps the policy it started with, so editing `.orbit/config.yaml` does not
@@ -1137,6 +1162,9 @@ comment counts as permission. The question must be one of that run's and still
 open. Everything else is ignored and recorded as `remote.answer.refused` with
 the reason. An accepted answer is recorded exactly like `orbit decide`, by
 `github:<login>`, with the comment URL, author and permission in the decision.
+A `/orbit tell` line is not accepted from a comment, whoever writes it: it is
+ignored and recorded once as `remote.tell.ignored` (use `orbit tell` at a
+terminal).
 
 The service reads the comments of each `BLOCKED` run with open questions every
 `remote_answers.poll_seconds` (default 120) through `GH_TOKEN`, and resumes the

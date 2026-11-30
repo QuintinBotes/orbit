@@ -8,6 +8,7 @@ const hooks = vi.hoisted(() => ({ runInquisition: vi.fn(), detectTriggers: vi.fn
 vi.mock('../../../src/inquisition/engine.ts', async (orig) => ({ ...(await orig<Engine>()), runInquisition: hooks.runInquisition }));
 vi.mock('../../../src/inquisition/triggers.ts', async (orig) => ({ ...(await orig<Trig>()), detectTriggers: hooks.detectTriggers }));
 
+const { hashObject } = await import('../../../src/core/hash.ts');
 const { inquisitionStep } = await import('../../../src/controller/steps/inquisition.ts');
 const { getRun, requestCancel } = await import('../../../src/controller/run-store.ts');
 const { briefPath } = await import('../../../src/controller/steps/implementing.ts');
@@ -117,6 +118,18 @@ describe('inquisitionStep', () => {
     await inquisitionStep(lab.ctx());
     expect(state()).toBe('DIAGNOSING');
     expect(JSON.parse(getRun(lab.db, lab.runId).contractJson!).non_goals).toEqual(['x']);
+  });
+
+  it('a criterion told while the inquiry runs is not overwritten by the step\'s own contract save', async () => {
+    setup({ candidate: true, from: 'VERIFYING' });
+    const told = { ...validContract(lab), non_goals: ['told while the inquiry ran'] };
+    hooks.runInquisition.mockImplementation(async () => {
+      lab.db.run('UPDATE runs SET contract_json = ?, contract_hash = ? WHERE id = ?', JSON.stringify(told), hashObject(told), lab.runId);
+      return result({ rejectGreen: true, contract: { ...validContract(lab), non_goals: ['x'] } });
+    });
+    await expect(inquisitionStep(lab.ctx())).rejects.toMatchObject({ code: 'CONCURRENT_UPDATE' });
+    expect(state()).toBe('INQUISITION');
+    expect(JSON.parse(getRun(lab.db, lab.runId).contractJson!).non_goals).toEqual(['told while the inquiry ran']);
   });
 
   it('a trigger already settled is not inquired into again', async () => {

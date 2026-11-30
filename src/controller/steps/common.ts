@@ -55,6 +55,8 @@ export const DONE: StepResult = { progressed: true, done: true };
 export interface MoveOptions {
   patch?: TransitionRequest['patch'];
   data?: unknown;
+  /** See TransitionRequest.expectedContractHash. */
+  expectedContractHash?: string;
   /** For a move that ends the run: see TransitionRequest.cause. */
   cause?: FailureClass;
 }
@@ -62,7 +64,7 @@ export interface MoveOptions {
 /** One transition, with the lease and an optimistic check that the run is still where this step found it. */
 export function move(ctx: RunContext, to: RunState, reason: string, opts: MoveOptions = {}): StepResult {
   const from = ctx.run.state;
-  ctx.run = transition(ctx.db, { runId: ctx.run.id, to, ownerId: ctx.ownerId, reason, actor: ctx.ownerId, expectedFrom: from, ...(opts.patch ? { patch: opts.patch } : {}), ...(opts.data === undefined ? {} : { data: opts.data }), ...(opts.cause ? { cause: opts.cause } : {}) }, ctx.clock);
+  ctx.run = transition(ctx.db, { runId: ctx.run.id, to, ownerId: ctx.ownerId, reason, actor: ctx.ownerId, expectedFrom: from, ...(opts.patch ? { patch: opts.patch } : {}), ...(opts.expectedContractHash ? { expectedContractHash: opts.expectedContractHash } : {}), ...(opts.data === undefined ? {} : { data: opts.data }), ...(opts.cause ? { cause: opts.cause } : {}) }, ctx.clock);
   heartbeatController(ctx.db, ctx.ownerId, ctx.clock, { progress: true });
   ctx.log.info('transition', { from, to, reason: reason.slice(0, 300) });
   return isTerminal(to) ? DONE : MOVED;

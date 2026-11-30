@@ -518,6 +518,7 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
   verificationFixture('plugin-catalog-icon', 358, 'the packaged catalog icon passes Claude plugin directory validation', 'tests/integration/plugin/plugin.test.ts', 'ships a catalog icon'),
   verificationFixture('sandbox-runtime-zod', 353, 'the plugin ships the patched validator and accepts valid sandbox settings', 'tests/integration/plugin/plugin.test.ts', 'ships a patched Zod'),
   verificationFixture('preview-policy-decision', 326, 'preview a guard policy decision without executing the supplied command', 'tests/unit/cli/policy-check.test.ts', 'previews commands, paths and hosts'),
+  verificationFixture('owner-note-in-prompt', 310, 'an owner note reaches the next worker session as the owner\'s instruction, after the stable prompt and inside the policy', 'tests/unit/adapters/owner-notes.test.ts', 'renders every note in order'),
   verificationFixture('macos-suite-time-budget', 346, 'macOS has time to finish the lab benchmark and plugin validation after a slow acceptance suite', 'tests/unit/scripts/macos-ci-budget.test.ts', 'leaves time for the entire lab'),
   {
     id: 'demo-browser-lock-matches-runner',

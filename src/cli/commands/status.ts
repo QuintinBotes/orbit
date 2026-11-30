@@ -19,6 +19,7 @@ import { verifySnapshot } from '../../policy/snapshot.ts';
 import { BudgetLedger, grantNote, NUM_TURNS_COUNTER, spendBreakdown } from '../../scheduling/budget.ts';
 import type { CostMeasurement, CounterState, ReserveState, SpendBreakdown } from '../../scheduling/types.ts';
 import { listQuestions } from '../../inquisition/store.ts';
+import { ownerNotes } from '../../controller/owner-notes.ts';
 import type { Args, OptionSpec } from '../args.ts';
 import { controllers, findRunByPrefix, initialised, liveLease, resolveRepo, withState, type CliContext } from '../context.ts';
 import { ago, flat, iso, json, line, oneLine, table } from '../io.ts';
@@ -73,6 +74,8 @@ export interface RunStatus {
    */
   routing?: { purpose: string; provider: string; model: string; displaced_table: boolean; table_model: string; reason: string };
   questions: { open: { id: string; question: string; material: boolean; affected: string[] }[]; answered: number };
+  /** What the owner told the run with `orbit tell`, oldest first (issue #310). */
+  owner_notes: { id: string; by: string; at: number; text: string; criterion_id: string | null }[];
 }
 
 interface WorkerSummary {
@@ -166,6 +169,7 @@ export function buildRunStatus(ctx: Pick<CliContext, 'clock'>, db: OrbitDb, run:
       open: questions.filter((q) => q.status === 'open').map((q) => ({ id: q.id, question: q.question, material: q.material, affected: q.affected })),
       answered: questions.filter((q) => q.status === 'answered').length,
     },
+    owner_notes: ownerNotes(db, run.id).map((n) => ({ id: n.id, by: n.by, at: n.at, text: n.text, criterion_id: n.criterionId })),
   };
 }
 
@@ -224,6 +228,8 @@ export function renderRunStatus(s: RunStatus, now: number): string {
   out.push(`questions: ${s.questions.open.length} open, ${s.questions.answered} answered`);
   for (const q of s.questions.open) out.push(`  ${q.id}${q.material ? '  [material]' : ''}  ${flat(q.question)}`);
   if (s.questions.open.length > 0) out.push(`  answer with: orbit decide ${s.id} <question-id> <answer>`);
+  if (s.owner_notes.length > 0) out.push(`owner notes: ${s.owner_notes.length} (every later worker session reads them)`);
+  for (const n of s.owner_notes) out.push(`  ${iso(n.at)}  ${n.by}${n.criterion_id ? ` added criterion ${n.criterion_id}` : ''}: ${flat(n.text)}`);
   return `${out.join('\n')}\n`;
 }
 

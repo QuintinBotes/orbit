@@ -493,3 +493,18 @@ export function baselineExceptionProposal(failure: { checkId: string; fingerprin
     reason: reason?.trim() || `the failure predates this run; accepting it lets the run be judged on its own change, and only while the check keeps failing the same way`,
   };
 }
+
+/**
+ * The proposal `orbit tell --criterion` makes (issue #310): one new mandatory criterion, never a removal or a weakening,
+ * so it goes through `applyAmendment` like any addition and stays inside the frozen policy (no scope, no new checks).
+ * It cites the contract's required checks, so an executed check can prove it; under `verification.fail_before:
+ * required` that proof is the criterion's own tests, failing before the change.
+ */
+export function ownerCriterionProposal(statement: string, by: string, checkIds: readonly string[]): AmendmentProposal {
+  const s = statement.trim();
+  return {
+    change: { op: 'add_criterion', statement: s, proof: [`A test or check that fails unless: ${s}`], mandatory: true, ui: false, check_ids: [...checkIds] },
+    evidence: `the run's owner ${by} added this criterion with orbit tell`,
+    reason: 'the owner requires it before the run can deliver',
+  };
+}

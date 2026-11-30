@@ -248,3 +248,22 @@ describe('remote answers: question and choice checks', () => {
     expect(getQuestion(env.db, q.id).status).toBe('open');
   });
 });
+
+describe('/orbit tell from a comment (issue #310)', () => {
+  it('is ignored and recorded once, even from an admin, and does not stop an answer in the same comment', async () => {
+    const env = blockedRun();
+    const q = addQuestion(env);
+    const sys = fakeSystem();
+    sys.threads.setPermission('acme-dev', 'admin');
+    const tell = sys.threads.addComment(7, 'acme-dev', '/orbit tell do not touch the public API');
+    const both = sys.threads.addComment(7, 'acme-dev', `/orbit tell use the date helper\n/orbit answer ${q.id} A`);
+    const report = await poll(env, sys);
+    expect(report.accepted.map((a) => a.commentId)).toEqual([both.id]);
+    await poll(env, sys);
+    expect(events(env, 'remote.tell.ignored')).toEqual([
+      expect.objectContaining({ comment_id: tell.id, author: 'acme-dev', thread: 'issue #7' }),
+      expect.objectContaining({ comment_id: both.id }),
+    ]);
+    expect(listDecisions(env.db, RUN, { kind: 'owner.note' })).toEqual([]);
+  });
+});

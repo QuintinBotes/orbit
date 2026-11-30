@@ -34,6 +34,14 @@ export interface AnswerCommand {
 const COMMAND = /^\s*\/orbit\s+answer\s+([A-Za-z0-9][A-Za-z0-9_-]{0,127})\s+(\S.*?)\s*$/;
 export const MAX_CHOICE_CHARS = 2000;
 
+/** `/orbit tell` is not accepted from a comment (issue #310): a note is given with `orbit tell` on the command line only. */
+const TELL = /^\s*\/orbit\s+tell\b/im;
+
+/** Whether a comment, not one of Orbit's own, carries an `/orbit tell` line. */
+function hasTellCommand(body: string): boolean {
+  return !body.includes(COMMENT_MARKER) && TELL.test(body);
+}
+
 /** The `/orbit answer` commands of a comment: one per line that starts with one. Orbit's own comments have none. */
 export function parseAnswerCommands(body: string): AnswerCommand[] {
   if (body.includes(COMMENT_MARKER)) return [];
@@ -115,8 +123,8 @@ function validChoice(q: QuestionRecord, choice: string): boolean {
   return allowsFreeText(q);
 }
 
-function processedComments(db: OrbitDb, runId: string): Set<number> {
-  const rows = db.all<{ data_json: string | null }>("SELECT data_json FROM events WHERE run_id = ? AND type IN ('remote.answer.accepted', 'remote.answer.refused')", runId);
+function processedComments(db: OrbitDb, runId: string, types: readonly string[] = ['remote.answer.accepted', 'remote.answer.refused']): Set<number> {
+  const rows = db.all<{ data_json: string | null }>(`SELECT data_json FROM events WHERE run_id = ? AND type IN (${types.map(() => '?').join(', ')})`, runId, ...types);
   const out = new Set<number>();
   for (const r of rows) {
     try {
@@ -144,6 +152,7 @@ export async function pollRemoteAnswers(input: PollInput): Promise<PollReport> {
   if (threads.length === 0) return report;
   const note = (type: string, data: Record<string, unknown>) => db.tx(() => appendEvent(db, run.id, type, actor, data, clock.now()));
   const done = processedComments(db, run.id);
+  const toldIgnored = processedComments(db, run.id, ['remote.tell.ignored']);
   const since = new Date(run.createdAt).toISOString();
   for (const thread of threads) {
     const where = `${thread.kind} #${thread.number}`;
@@ -156,6 +165,10 @@ export async function pollRemoteAnswers(input: PollInput): Promise<PollReport> {
       continue;
     }
     for (const c of comments) {
+      if (!toldIgnored.has(c.id) && hasTellCommand(c.body)) {
+        note('remote.tell.ignored', { comment_id: c.id, comment_url: c.url, author: c.author, thread: where, reason: 'a note is added with orbit tell on the command line; a comment cannot add one' });
+        toldIgnored.add(c.id);
+      }
       if (done.has(c.id)) continue;
       const commands = parseAnswerCommands(c.body);
       if (commands.length === 0) continue;
