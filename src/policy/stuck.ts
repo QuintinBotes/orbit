@@ -82,7 +82,9 @@ export function stuckVerdict(calls: readonly ToolCall[], next: { name: string; i
   const key = callKey(next.name, next.input);
   let pattern: StuckPattern | null = null;
   let reason: string | null = null;
-  if (calls.some((c) => c.denied && c.key === key)) {
+  // A policy denial is final for the session; a stuck denial lasts only until the next successful edit.
+  const deniedBefore = (c: ToolCall) => c.denied && c.key === key;
+  if (calls.some((c) => deniedBefore(c) && !c.result.startsWith('Orbit stuck')) || sinceLastEdit(calls).some(deniedBefore)) {
     pattern = 'denied-retry';
     reason = 'this exact call was already denied, final. Do not try it again or work around the denial with another command; take another approach, or return your structured output saying what blocks you.';
   } else if (!policyDenied) {

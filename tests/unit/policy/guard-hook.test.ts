@@ -221,6 +221,10 @@ describe('runGuardHook stuck sessions (issue #320)', () => {
     const write: Call = ['Write', { file_path: join(wt, 'apps', 'b.ts'), content: 'x' }, 'ok'];
     expect(run('Read', { file_path: join(wt, 'README.md') }, [['Read', { file_path: join(wt, 'README.md') }, 'text'], write, ['Read', { file_path: join(wt, 'README.md') }, 'text']]).stdout).toBe('');
     expect(run('Bash', check, [failing, failing, failing, write, failing]).stdout).toBe('');
+    // A call denied as a repeat may run again once the code changed, as the denial told the worker to do.
+    const repeatDenied: Call = ['Bash', check, 'Orbit stuck (repeat): this exact call already ran 4 times in a row with the same result', true];
+    expect(run('Bash', check, [failing, failing, failing, failing, repeatDenied, edit()]).stdout).toBe('');
+    expect(out(run('Bash', check, [failing, failing, failing, failing, repeatDenied])).hookSpecificOutput.permissionDecision).toBe('deny');
   });
 
   it('AC-2: a call the hook denied is denied again as "already denied, final", and the third denial in a row ends the session', () => {
