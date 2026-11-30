@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { OrbitError } from '../../core/errors.ts';
 import { execCapture } from '../../core/exec.ts';
 import { createLogger } from '../../core/log.ts';
+import { githubDeliveryReader, refreshDeliveries } from '../../observability/deliveries.ts';
 import { loadConfig } from '../../policy/index.ts';
 import { Controller, defaultControllerDeps, installService, launcherPath, pruneDeadControllers, readLauncher, refreshLauncher, serviceLabel, serviceSpec, serviceStatus, uninstallService, type ServiceManagerOptions } from '../../controller/index.ts';
 import { stateDbPath } from '../../controller/start.ts';
@@ -152,7 +153,25 @@ export async function serviceRunCommand(args: Args, ctx: CliContext): Promise<nu
     const deps = factory({ repoRoot: repo, db, clock: ctx.clock, config, env: ctx.env, orbitHome: ctx.orbitHome, logger });
     const controller = new Controller({ deps, mode: 'service', handleSignals: true, ...(ctx.seams.controller ?? {}) });
     line(ctx.io, `orbit controller ${controller.ownerId} started in service mode for ${repo} (pid ${process.pid})`);
-    await controller.start();
+    let stopping = false;
+    let pending: Promise<void> | undefined;
+    const refresh = () => {
+      if (pending) return;
+      pending = refreshDeliveries(db, repo, {}, ctx.clock.now(), ctx.seams.deliveryReader ?? githubDeliveryReader(ctx.env, true),
+        { daily: true, stopping: () => stopping }).then(paths => {
+        for (const path of paths) logger.info('false-done draft', { path });
+      }).catch(() => logger.warn('delivery outcome refresh interrupted')).finally(() => { pending = undefined; });
+    };
+    const timer = setInterval(refresh, 60 * 60_000);
+    timer.unref();
+    refresh();
+    try {
+      await controller.start();
+    } finally {
+      stopping = true;
+      clearInterval(timer);
+      await pending;
+    }
     return EXIT.OK;
   } finally {
     db.close();

@@ -82,6 +82,8 @@ describe('orbit stats', () => {
 function metrics(over: Partial<Metrics> = {}): Metrics {
   return {
     window: { from: null, to: null, orbit_version: null },
+    deliveries: { counts: {open:0,'merged-as-delivered':0,'merged-after-edits':0,'closed-unmerged':0,reverted:0,unknown:0,not_measured:0},
+      merge_rate:null,edited_share:null,reverted_share:null,by_version:{},by_route:[],runs:[] },
     runs: { total: 4, finished: 3, accepted: 2, verified_undelivered: 0, by_state: { SUCCEEDED: 2, BLOCKED: 1, CREATED: 1 } },
     failure_classes: { ended: 0, by_class: {}, secondary: {}, without_class: 0, unclassified: 0 },
     by_version: [],

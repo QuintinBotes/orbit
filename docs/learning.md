@@ -113,6 +113,9 @@ run goes on without it, skips it for the rest of that run, and the event
 
 ## Routing from measured outcomes
 
+Post-delivery observations in `orbit stats --refresh-deliveries` show how often humans merged, edited, closed or reverted a delivered PR. These observations are stored separately from the verification and review outcomes used to select a route.
+
+
 Every implementation attempt whose evidence settles records one row in the
 state database's `route_outcomes` table: the role, provider, model and effort
 the attempt was routed to, its task class (the work kind and the run's

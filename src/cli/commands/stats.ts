@@ -5,6 +5,7 @@
  * says why runs ended, per failure class, and compares versions. Read-only;
  * --json prints exactly what metricsFor computed.
  */
+import { githubDeliveryReader, refreshDeliveries } from '../../observability/deliveries.ts';
 import { metricsFor, type Metrics } from '../../observability/metrics.ts';
 import { FAILURE_CLASSES } from '../../controller/failure-class.ts';
 import { isOrbitVersion } from '../../controller/run-store.ts';
@@ -13,9 +14,10 @@ import { resolveRepo, withState, type CliContext } from '../context.ts';
 import { EXIT, UsageError } from '../exit.ts';
 import { json, table } from '../io.ts';
 
-export const STATS_USAGE = 'orbit stats [--since <when>] [--until <when>] [--orbit-version <version>] [--json]';
+export const STATS_USAGE = 'orbit stats [--since <when>] [--until <when>] [--orbit-version <version>] [--refresh-deliveries] [--json]';
 
 export const STATS_OPTIONS: OptionSpec = {
+  'refresh-deliveries': { type: 'boolean', description: 'refresh GitHub outcomes for pull requests delivered by runs ending in the window' },
   since: { type: 'string', valueName: 'when', description: 'only runs created at or after this time: an ISO date or time, or a span back from now such as 90m, 24h, 7d, 2w' },
   until: { type: 'string', valueName: 'when', description: 'only runs created before this time (same forms as --since)' },
   'orbit-version': { type: 'string', valueName: 'version', description: 'only runs this Orbit version started, such as 0.4.0; unknown for runs from before the version was recorded' },
@@ -45,12 +47,18 @@ export async function statsCommand(args: Args, ctx: CliContext): Promise<number>
   const orbitVersion = args.str('orbit-version')?.trim();
   if (orbitVersion !== undefined && !isOrbitVersion(orbitVersion)) throw new UsageError(`--orbit-version must be a version such as 0.4.0, or unknown, got ${JSON.stringify(orbitVersion)}`, STATS_USAGE);
   const repo = await resolveRepo(ctx, args.str('repo'));
-  const m = await withState(repo, (db) => metricsFor(db, { from, to, orbitVersion: orbitVersion ?? null }));
+  const window = { from, to, orbitVersion: orbitVersion ?? null };
+  const refresh = args.bool('refresh-deliveries');
+  const { m, drafts } = await withState(repo, async db => {
+    const drafts = refresh ? await refreshDeliveries(db, repo, window, now, ctx.seams.deliveryReader ?? githubDeliveryReader(ctx.env, false)) : [];
+    return { m: metricsFor(db, window), drafts };
+  });
   if (args.bool('json')) {
-    json(ctx.io, m);
+    json(ctx.io, refresh ? { ...m, retro_drafts: drafts } : m);
     return EXIT.OK;
   }
   ctx.io.out(renderStats(m));
+  for (const path of drafts) ctx.io.out(`False-done draft: ${path}\n`);
   return EXIT.OK;
 }
 
@@ -95,6 +103,23 @@ export function renderStats(m: Metrics): string {
   }
   if (m.token_usage.by_model.length > 0) {
     out.push('', table(m.token_usage.by_model.map((b) => [b.model ?? '(unknown model)', b.provider, String(b.records), n(b.input), n(b.output), pct(b.cache_hit_ratio)]), ['MODEL', 'PROVIDER', 'RECORDS', 'INPUT', 'OUTPUT', 'CACHE HIT']).trimEnd());
+  }
+  const delivery = m.deliveries;
+  if (delivery.runs.length) {
+    const deliveryRow = (name: string, d: Pick<typeof delivery, 'counts' | 'merge_rate' | 'edited_share' | 'reverted_share'>) =>
+      [name, ...Object.values(d.counts).map(String), pct(d.merge_rate), pct(d.edited_share), pct(d.reverted_share)];
+    out.push('', 'Pull request outcomes (runs ending in the window):', table([
+      deliveryRow('All', delivery),
+      ...Object.entries(delivery.by_version).map(([v,d]) => deliveryRow('Version ' + v, d)),
+      ...delivery.by_route.map(d => {
+        const r = d.route;
+        const name = r ? `${r.provider}/${r.model} (${r.work_kind}, ${r.difficulty ?? 'unknown difficulty'}, ${r.role})` : 'unknown';
+        return deliveryRow('Route ' + name, d);
+      }),
+    ], ['GROUP', 'OPEN', 'AS DELIVERED', 'AFTER EDITS', 'CLOSED', 'REVERTED', 'UNKNOWN', 'NOT MEASURED', 'MERGE RATE', 'EDITED SHARE', 'REVERTED SHARE']).trimEnd());
+    for (const run of delivery.runs) {
+      if (run.state === 'not-measured' || run.state === 'unknown') out.push(`  ${run.run_id}: ${run.state}${run.reason ? ' (' + run.reason + ')' : ''}`);
+    }
   }
   if (m.routes.length > 0) {
     out.push(
