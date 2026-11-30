@@ -18,7 +18,7 @@ import type { Trigger } from '../../inquisition/types.ts';
 import { profileForWorker } from '../../isolation/profiles.ts';
 import { currentEvidenceReport } from '../../evidence/store.ts';
 import { homeOf, type RunContext } from '../context.ts';
-import { assertLeaseHeld } from '../run-store.ts';
+import { assertLeaseHeld, getRun } from '../run-store.ts';
 import type { RunState } from '../states.ts';
 import type { BudgetPhase } from '../../scheduling/types.ts';
 import { adapterFor, chargeRecordedUsage, collectIfFinished, recordSpendCap, routeFor, sessionSpendCap, systemPromptFor, unfundedSessionReason, capFundsOneSession } from '../workers.ts';
@@ -35,6 +35,7 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
   if (stop) return stop;
   // An exception a person approved since the contract was loaded is part of it before any inquiry reasons about it.
   const contract = applyBaselineExceptionAnswers({ db: ctx.db, clock: ctx.clock, runId: ctx.run.id, runDir: ctx.runDir }, { snapshot: ctx.snapshot }).contract ?? assertContract(ctx);
+  const readHash = getRun(ctx.db, ctx.run.id).contractHash ?? '';
   const resume: RunState = ctx.run.resumeState ?? (ctx.candidate ? 'VERIFYING' : 'PLANNING');
   const trigger = enteringTrigger(ctx) ?? (ctx.candidate ? await pendingTrigger(ctx, ctx.candidate, null) : null);
   if (!trigger || handledTriggerKeys(ctx).has(trigger.key)) return move(ctx, resume, trigger ? `inquiry ${trigger.key} already settled; resuming ${resume}` : `nothing left to inquire into; resuming ${resume}`);
@@ -116,6 +117,8 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
     },
     signal: ctx.signal,
   }).finally(account);
+  // The contract this step read: an owner criterion told while the inquiry ran changed it, and this save must not overwrite that.
+  if ((getRun(ctx.db, ctx.run.id).contractHash ?? '') !== readHash) throw new OrbitError('CONCURRENT_UPDATE', `run ${ctx.run.id}: the contract changed while the inquiry ran; it runs again from the current contract`);
   const patch = hashObject(result.contract) !== hashObject(contract) ? { contractJson: JSON.stringify(result.contract), contractHash: hashObject(result.contract) } : undefined;
   // A needs-decision entry this inquiry derived went to a person with its questions; one it did not ask about is asked before success.
   recordAskedLedger(ctx, trigger.key, result.ledger ?? [], [...(result.questions ?? []), ...(result.provisionalQuestions ?? [])]);
@@ -149,9 +152,9 @@ export async function inquisitionStep(ctx: RunContext): Promise<StepResult> {
       },
     };
     atomicWriteJson(briefPath(ctx, next), stored);
-    return move(ctx, 'DIAGNOSING', `green checks rejected as proof (${trigger.kind}); strengthening the tests in attempt ${next}`, { ...(patch ? { patch } : {}), data: { inquiry: trigger.key } });
+    return move(ctx, 'DIAGNOSING', `green checks rejected as proof (${trigger.kind}); strengthening the tests in attempt ${next}`, { ...(patch ? { patch, expectedContractHash: readHash } : {}), data: { inquiry: trigger.key } });
   }
-  return move(ctx, resume, `inquiry ${trigger.kind} settled (${result.disposition}); resuming ${resume}`, { ...(patch ? { patch } : {}), data: { inquiry: trigger.key, disposition: result.disposition } });
+  return move(ctx, resume, `inquiry ${trigger.kind} settled (${result.disposition}); resuming ${resume}`, { ...(patch ? { patch, expectedContractHash: readHash } : {}), data: { inquiry: trigger.key, disposition: result.disposition } });
 }
 
 /** The trigger recorded on the transition into INQUISITION, if any. */

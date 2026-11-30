@@ -901,7 +901,10 @@ its questions (`orbit decide` does). `orbit tell <run-id> --criterion
 "<statement>"` adds a mandatory criterion instead, through the contract
 amendment path, recorded as approved by you: it cites the contract's required
 checks, invalidates the run's evidence like any amendment, and the run cannot
-deliver until the criterion has its own proof. It can only add a criterion,
+deliver until the criterion has its own proof. That proof, a test that fails
+before the change and passes after it, relies on `verification.fail_before:
+required` (the default); under other settings the criterion can be met by
+checks that already pass. It can only add a criterion,
 never remove or weaken one, and needs a run that has a contract. A finished run
 refuses both and changes nothing, and so does a worker process. Notes show in
 `orbit status`, `orbit timeline` and the final report under decisions,

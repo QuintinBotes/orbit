@@ -212,6 +212,8 @@ export interface TransitionRequest {
    * timeout, a delivery that failed). What the records mark comes first (failure-class.ts classifyRunEnd).
    */
   cause?: FailureClass;
+  /** With a contract patch: fail unless the stored contract still has this hash, so a save never overwrites a concurrent amendment. */
+  expectedContractHash?: string;
   /** Columns to update atomically with the transition. */
   patch?: Partial<Pick<RunRecord, 'outcomeReason' | 'outcomeJson' | 'contractJson' | 'contractHash' | 'baseRevision' | 'baseTree' | 'branch' | 'worktreePath' | 'difficulty' | 'difficultyJson'>>;
 }
@@ -243,6 +245,9 @@ export function transition(db: OrbitDb, req: TransitionRequest, clock: Clock): R
     assertLeaseHeld(db, req.runId, req.ownerId, now);
     if (req.expectedFrom && run.state !== req.expectedFrom) {
       throw new OrbitError('CONCURRENT_UPDATE', `run ${run.id} is ${run.state}, expected ${req.expectedFrom}`);
+    }
+    if (req.expectedContractHash !== undefined && (run.contractHash ?? '') !== req.expectedContractHash) {
+      throw new OrbitError('CONCURRENT_UPDATE', `run ${run.id}: the contract changed since it was read`);
     }
     if (run.cancelRequested && req.to !== 'CANCELLED') {
       throw new OrbitError('CANCELLED', `run ${run.id} has a durable cancellation request; only CANCELLED is allowed`);
