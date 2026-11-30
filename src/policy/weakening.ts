@@ -31,7 +31,12 @@ export type WeakeningSignalId =
   | 'lint-disabled'
   | 'test-config-weakened'
   | 'secret-scan-suppressed'
-  | 'diff-attributes-changed';
+  | 'diff-attributes-changed'
+  // Production code that detects the test run or special-cases the tested inputs (test-aware.ts, issue #325).
+  | 'test-env-branch'
+  | 'test-import-in-source'
+  | 'equality-override'
+  | 'literal-from-test';
 
 export interface WeakeningInput {
   /** Repository-relative POSIX path. */
@@ -54,9 +59,9 @@ export interface WeakeningSignal {
   conditional_in_new_file?: true;
 }
 
-type Lang = 'js' | 'py' | 'go' | 'other';
+export type Lang = 'js' | 'py' | 'go' | 'other';
 
-function langOf(path: string): Lang {
+export function langOf(path: string): Lang {
   if (/\.(m|c)?(j|t)sx?$|\.(vue|svelte)$/.test(path)) return 'js';
   if (/\.py$/.test(path)) return 'py';
   if (/\.go$/.test(path)) return 'go';
@@ -68,7 +73,7 @@ export function isSnapshotPath(path: string): boolean {
   return /(^|\/)(__snapshots__|__screenshots__|__image_snapshots__|snapshots)\/|-snapshots\/|\.snap$|\.ambr$/.test(path);
 }
 
-const TEST_CONFIG = /(^|\/)(jest|vitest|vite|playwright|karma|cypress|ava|wdio)\.config\.[a-z.]+$|(^|\/)(\.mocharc[a-z.]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|package\.json|\.nycrc[a-z.]*|\.c8rc[a-z.]*)$/;
+export const TEST_CONFIG = /(^|\/)(jest|vitest|vite|playwright|karma|cypress|ava|wdio)\.config\.[a-z.]+$|(^|\/)(\.mocharc[a-z.]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|package\.json|\.nycrc[a-z.]*|\.c8rc[a-z.]*)$/;
 const LINT_CONFIG = /(^|\/)(\.eslintrc[a-z.]*|eslint\.config\.[a-z.]+|\.golangci\.(ya?ml|toml|json)|\.flake8|\.pylintrc|pylintrc|ruff\.toml|\.ruff\.toml|biome\.jsonc?|\.stylelintrc[a-z.]*|tslint\.json|\.rubocop\.yml|tsconfig[a-z.-]*\.json|mypy\.ini|\.mypy\.ini|pyrightconfig\.json|setup\.cfg|pyproject\.toml|tox\.ini)$/;
 
 interface Parsed {
@@ -97,7 +102,7 @@ function parseDiff(diff: string): Parsed {
   return out;
 }
 
-const ASSERTION: Record<Lang, RegExp[]> = {
+export const ASSERTION: Record<Lang, RegExp[]> = {
   js: [
     /\bexpect\s*\(/,
     /\bexpect\.(assertions|hasAssertions|soft)\s*\(/,
@@ -112,7 +117,7 @@ const ASSERTION: Record<Lang, RegExp[]> = {
 };
 ASSERTION.other = [...ASSERTION.js, ...ASSERTION.py, ...ASSERTION.go];
 
-const COMMENT = /^\s*(\/\/|#|\*|\/\*|<!--)/;
+export const COMMENT = /^\s*(\/\/|#|\*|\/\*|<!--)/;
 
 /** Skips that depend on a condition: an environment guard rather than a test switched off (issue #285). */
 const CONDITIONAL_SKIP: RegExp[] = [
@@ -301,7 +306,7 @@ export function detectWeakeningInFile(file: WeakeningInput, layout: TestLayout =
   return signals;
 }
 
-function trimDetail(line: string): string {
+export function trimDetail(line: string): string {
   const t = line.trim();
   return t.length > 160 ? `${t.slice(0, 157)}...` : t;
 }
