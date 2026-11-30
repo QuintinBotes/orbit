@@ -1,4 +1,4 @@
-# 0023. Stuck worker sessions are stopped by the guard hook
+# 0024. Stuck worker sessions are stopped by the guard hook
 
 Status: accepted (2026-11-30). Issue #320.
 

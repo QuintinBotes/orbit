@@ -10,7 +10,7 @@
  *   denials       DENIAL_LIMIT denials in a row end the session, naming the pattern of the last
  *
  * A successful Edit, Write or NotebookEdit resets repeat and alternation: reading a file again or running a check again
- * after an edit is not a repeat. The limits are fixed until the benchmark shows a reason to tune them (ADR 0023).
+ * after an edit is not a repeat. The limits are fixed until the benchmark shows a reason to tune them (ADR 0024).
  */
 import { redact } from '../core/redact.ts';
 

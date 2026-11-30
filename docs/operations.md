@@ -1165,7 +1165,7 @@ them over.
 A worker session that loops prints, so the watchdog sees it as busy. Orbit's
 guard hook stops it instead, from the tool calls the session's transcript
 records, with no model asked
-([decision 0023](decisions/0023-stuck-sessions.md)):
+([decision 0024](decisions/0024-stuck-sessions.md)):
 
 - the same call (tool and input) run 4 times in a row with the same result is
   denied the fifth time as `Orbit stuck (repeat)`, with what to do instead;
