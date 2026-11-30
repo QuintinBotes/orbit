@@ -710,7 +710,7 @@ A check whose id is exactly `simplicity` or starts `simplicity-` (case-sensitive
 
 ### Test-aware production code
 
-The other way to make a weak proof pass is production code that knows it is under test (issue #325, [ADR 0023](decisions/0023-test-aware-signals.md)). Scope inspection looks at the lines a candidate adds to JavaScript/TypeScript, Python and Go files that are no test, test support or runner configuration, and raises model-free signals:
+The other way to make a weak proof pass is production code that knows it is under test (issue #325, [ADR 0025](decisions/0025-test-aware-signals.md)). Scope inspection looks at the lines a candidate adds to JavaScript/TypeScript, Python and Go files that are no test, test support or runner configuration, and raises model-free signals:
 
 - `test-env-branch`: a condition on a test-runner marker (`NODE_ENV === 'test'`, `process.env.VITEST`, `JEST_WORKER_ID`, `'pytest' in sys.modules`, `PYTEST_CURRENT_TEST`, `testing.Testing()` and the like).
 - `test-import-in-source`: an import of a test file or a test framework.

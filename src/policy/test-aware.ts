@@ -1,5 +1,5 @@
 /**
- * Test-aware production code (issue #325, ADR 0023): the other way to make a weak proof pass. Where the weakening
+ * Test-aware production code (issue #325, ADR 0025): the other way to make a weak proof pass. Where the weakening
  * signals (weakening.ts) look at tests, these look at the lines a candidate adds to production files for code that
  * detects the test run or answers the tested inputs specially. They are signals, not verdicts, reported and gated as
  * the weakening signals are: each joins the scope report's weakening_signals with its line, so the evidence report,

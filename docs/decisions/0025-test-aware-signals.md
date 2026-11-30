@@ -1,4 +1,4 @@
-# 0023. Test-aware production code is a weakening signal
+# 0025. Test-aware production code is a weakening signal
 
 Status: accepted (2026-11-30). Issue #325.
 
