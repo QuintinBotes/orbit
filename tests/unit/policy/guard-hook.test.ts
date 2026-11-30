@@ -180,6 +180,87 @@ describe('runGuardHook turn reminder', () => {
   });
 });
 
+// Issue #320: a session that repeats itself is stopped by the hook, from the tool calls its transcript records.
+describe('runGuardHook stuck sessions (issue #320)', () => {
+  const env = () => ({ ORBIT_POLICY_PATH: opts.snapshotPath, ORBIT_POLICY_HASH: opts.expectedHash, ORBIT_WORKTREE: wt });
+  type Call = [name: string, input: Record<string, unknown>, result: string, isError?: boolean];
+  let seq = 0;
+  /** A Claude Code transcript fixture: each call as an assistant tool_use and the user tool_result it got. */
+  function transcript(calls: Call[]): string {
+    const path = join(base, `stuck-${++seq}.jsonl`);
+    const lines: object[] = [{ type: 'user', message: { role: 'user', content: 'task' } }];
+    calls.forEach(([name, input, result, isError], i) => {
+      lines.push({ type: 'assistant', message: { id: `msg_${i}`, role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${i}`, name, input }] } });
+      lines.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: result, is_error: isError === true }] } });
+    });
+    writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n'));
+    return path;
+  }
+  const run = (name: string, toolInput: Record<string, unknown>, calls: Call[]) => runGuardHook(input(name, toolInput, { transcript_path: transcript(calls) }), env());
+  const out = (r: GuardResult) => JSON.parse(r.stdout) as { continue?: boolean; stopReason?: string; hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
+  const check = { command: 'npx vitest run' };
+  const failing: Call = ['Bash', check, '1 failed', true];
+  const edit = (): Call => ['Edit', { file_path: join(wt, 'apps', 'a.ts'), old_string: 'a', new_string: 'b' }, 'ok'];
+
+  it('AC-1: denies a fifth identical call after four with the same result, saying it is a repeat and what to do instead', () => {
+    const r = run('Bash', check, [failing, failing, failing, failing]);
+    expect(r.exitCode).toBe(0);
+    const o = out(r);
+    expect(o.hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(o.hookSpecificOutput.permissionDecisionReason).toMatch(/^Orbit stuck \(repeat\): this exact call already ran 4 times in a row with the same result/);
+    expect(o.hookSpecificOutput.permissionDecisionReason).toContain('Do something different');
+    expect(o.continue).toBeUndefined();
+    // Three are not yet a repeat, nor four whose results differ, nor four of another call.
+    expect(run('Bash', check, [failing, failing, failing]).stdout).toBe('');
+    expect(run('Bash', check, [failing, failing, failing, ['Bash', check, '2 failed', true]]).stdout).toBe('');
+    expect(run('Bash', { command: 'npx vitest run apps' }, [failing, failing, failing, failing]).stdout).toBe('');
+  });
+
+  it('AC-5: an Edit or Write between identical calls resets the count', () => {
+    expect(run('Bash', check, [failing, failing, edit(), failing, failing]).stdout).toBe('');
+    const write: Call = ['Write', { file_path: join(wt, 'apps', 'b.ts'), content: 'x' }, 'ok'];
+    expect(run('Read', { file_path: join(wt, 'README.md') }, [['Read', { file_path: join(wt, 'README.md') }, 'text'], write, ['Read', { file_path: join(wt, 'README.md') }, 'text']]).stdout).toBe('');
+    expect(run('Bash', check, [failing, failing, failing, write, failing]).stdout).toBe('');
+  });
+
+  it('AC-2: a call the hook denied is denied again as "already denied, final", and the third denial in a row ends the session', () => {
+    const merge = { command: 'gh pr merge 1' };
+    const denied: Call = ['Bash', merge, 'Orbit policy (bash.publish): publishing is the controller\'s job', true];
+    const again = out(run('Bash', merge, [failing, denied]));
+    expect(again.hookSpecificOutput.permissionDecisionReason).toMatch(/^Orbit stuck \(denied-retry\): this exact call was already denied, final/);
+    expect(again.continue).toBeUndefined();
+    // A call the hook allows by policy is still denied once an identical one was denied.
+    const read = { file_path: join(wt, 'README.md') };
+    expect(out(run('Read', read, [['Read', read, 'Orbit stuck (repeat): this exact call already ran 4 times', true]])).hookSpecificOutput.permissionDecisionReason).toMatch(/already denied, final/);
+    const ended = out(run('Bash', merge, [denied, ['Bash', merge, 'Orbit stuck (denied-retry): this exact call was already denied, final.', true]]));
+    expect(ended.continue).toBe(false);
+    expect(ended.stopReason).toMatch(/^Orbit stuck, session ended \(denied-retry\): 3 calls in a row were denied/);
+    expect(ended.hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(ended.hookSpecificOutput.permissionDecisionReason).toBe(ended.stopReason);
+    // Three policy denials of different calls in a row end it too, keeping the policy's reason.
+    const other = out(run('Bash', { command: 'git push origin main' }, [denied, ['Bash', { command: 'gh release create v1' }, 'Orbit policy (bash.publish): no', true]]));
+    expect(other.continue).toBe(false);
+    expect(other.stopReason).toMatch(/^Orbit stuck, session ended \(denials\): .*Orbit policy \(bash\.publish\)/);
+    // A call that succeeded in between breaks the run of denials.
+    expect(out(run('Bash', merge, [denied, ['Read', read, 'text'], denied])).continue).toBeUndefined();
+  });
+
+  it('AC-3: two calls alternating for six cycles with unchanged results are denied the same way', () => {
+    const a: Call = ['Read', { file_path: join(wt, 'apps', 'a.ts') }, 'A'];
+    const b: Call = ['Bash', check, '1 failed', true];
+    const cycles = (k: number) => Array.from({ length: k }, () => [a, b]).flat();
+    expect(out(run('Read', { file_path: join(wt, 'apps', 'a.ts') }, cycles(6))).hookSpecificOutput.permissionDecisionReason).toMatch(/^Orbit stuck \(alternation\): this call and another have alternated 6 times/);
+    expect(run('Read', { file_path: join(wt, 'apps', 'a.ts') }, cycles(5)).stdout).toBe('');
+    expect(run('Read', { file_path: join(wt, 'apps', 'a.ts') }, [...cycles(3), edit(), ...cycles(3)]).stdout).toBe('');
+    expect(run('Read', { file_path: join(wt, 'apps', 'a.ts') }, [...cycles(5), a, ['Bash', check, '2 failed', true]]).stdout).toBe('');
+  });
+
+  it('leaves the decision as it was without a readable transcript, and never weakens a policy denial', () => {
+    expect(runGuardHook(input('Bash', check, { transcript_path: join(base, 'missing.jsonl') }), env())).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+    expect(denial(run('Bash', { command: 'gh pr merge 1' }, [failing])).rule).toBe('bash.publish');
+  });
+});
+
 // Review of #140: Claude Code's sandbox read-denies the temp root for Bash only, and the file tools' permissions allow
 // the worker's own directory there, so the hook keeps a worker's Read out of every other worker's directory.
 describe('reads in the workers\' temp root', () => {

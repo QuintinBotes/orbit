@@ -41,7 +41,7 @@ import { budgetAdmission } from '../../scheduling/scheduler.ts';
 import type { DifficultyClass, WorkUnit } from '../../scheduling/types.ts';
 import { CANDIDATE_EVENT, machineAdmission, schedulerFor, type RunContext } from '../context.ts';
 import { blockingQuestions } from '../gates.ts';
-import { ensureWorker, raiseOutputCap, recordedSpendCap, recordedTurnCap, recordSpendCap, routeFor, sessionSpendCap, unfundedSessionReason, capFundsOneSession, type RouteChoice } from '../workers.ts';
+import { WORKER_STUCK_EVENT, ensureWorker, raiseOutputCap, recordedSpendCap, recordedTurnCap, recordSpendCap, routeFor, sessionSpendCap, unfundedSessionReason, capFundsOneSession, type RouteChoice } from '../workers.ts';
 import { attemptRouteDecision, skippedPartners, skipPartner } from '../route-outcome.ts';
 import { recordedUnits, recordUnits, runParallelUnits, serializedUnits, splitAttempt } from '../parallel-writers.ts';
 import type { WorkUnitPlan } from '../../scheduling/work-units.ts';
@@ -295,6 +295,12 @@ async function continueAttempt(ctx: RunContext, n: number, contract: NonNullable
       k++;
       continue;
     }
+    // A session the guard hook stopped as stuck (issue #320) is not an attempt of its own: one more session of the
+    // attempt continues in the same worktree, told what it repeated. A second stuck session is verified like any other.
+    if (r.status === 'failed' && firstStuckSession(ctx, n)?.worker_id === st.worker.id) {
+      k++;
+      continue;
+    }
     // A session that reached its turn reminder and said what remains continues in one more session of this attempt, in
     // the same worktree, instead of having its unfinished tree verified and diagnosed as a defect (issue #177).
     if (r.status === 'succeeded' && turnExtension(ctx, n, st.worker, r)) {
@@ -304,6 +310,12 @@ async function continueAttempt(ctx: RunContext, n: number, contract: NonNullable
     if (r.status !== 'succeeded') note(ctx, WORKER_ENDED_EVENT, { attempt: n, status: r.status, error: r.error?.slice(0, 300) ?? null, note: 'its edits are verified like any other' });
     return snapshot(ctx, n, st.worker.id);
   }
+}
+
+/** The first session of attempt `n` the guard hook stopped as stuck, from its worker.stuck event. */
+function firstStuckSession(ctx: RunContext, n: number): { worker_id: string; pattern: string; detail: string | null } | null {
+  const row = ctx.db.get<{ data_json: string }>("SELECT data_json FROM events WHERE run_id = ? AND type = ? AND json_extract(data_json, '$.role') = 'implementer' AND json_extract(data_json, '$.attempt') = ? ORDER BY id LIMIT 1", ctx.run.id, WORKER_STUCK_EVENT, n);
+  return row ? (JSON.parse(row.data_json) as { worker_id: string; pattern: string; detail: string | null }) : null;
 }
 
 export const TURN_EXTENSION_KIND = 'budget.turn-extension';
@@ -562,6 +574,8 @@ function implementerPrompt(ctx: RunContext, n: number, workerId: string, auth: A
   if (defaults.length) briefs.push({ label: 'provisional choices and owner answers to apply', content: defaults.map(d => d.statement) });
   const extension = turnExtensionsOf(ctx, n)[0] ?? null;
   if (extension) briefs.push({ label: 'what the earlier session said remains', content: extension.remainder });
+  const stuck = firstStuckSession(ctx, n);
+  if (stuck && stuck.worker_id !== workerId) briefs.push({ label: 'how an earlier session of this attempt was stuck', content: { pattern: stuck.pattern, detail: stuck.detail } });
   const refs: EvidenceRef[] = [];
   const cand = ctx.candidate;
   if (stored && cand) {
@@ -582,6 +596,7 @@ function implementerPrompt(ctx: RunContext, n: number, workerId: string, auth: A
     ...(blocked.length > 0 ? [`Blocked, waiting for a person's decision (do not implement or guess them): ${blocked.join(', ')}. Implement the other criteria only.`] : []),
     ...authorizationLines(auth),
     ...parallelLines(ctx, n, parallel),
+    ...(stuck && stuck.worker_id !== workerId ? [`An earlier session of this attempt was stopped as stuck (${stuck.pattern}): it repeated a call, or retried one that was denied, instead of making progress. Its edits are in this worktree. Do not repeat that call or work around a denial: take another approach, or return your structured output saying what blocks you.`] : []),
     ...(extension ? [`An earlier session of this attempt reached its turn cap (${extension.turns} of ${extension.cap} turns) and asked to continue. Its edits are in this worktree: keep them and finish what it said remains, below. This is the attempt's one extension.`] : []),
     ...mapToolLines(ctx),
   ].join('\n');

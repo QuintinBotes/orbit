@@ -145,9 +145,18 @@ async function observe(ctx: RunContext, w: WorkerRecord, req: WorkerRequest): Pr
   if (!result) return { status: 'running', worker: w };
   // The result, its usage record and its charge commit together: a controller that dies between them leaves the worker
   // to be collected again, never a stored result with its spend unrecorded.
-  const row = settleSession(ctx, w, result, req.phase ?? 'work', { finish: () => finishWorker(ctx.db, w.id, outcomeOf(result), ctx.clock, ctx.ownerId) });
+  const row = settleSession(ctx, w, result, req.phase ?? 'work', {
+    finish: () => {
+      const stuck = (result as Partial<ClaudeTaskResult>).stuck;
+      if (stuck) appendEvent(ctx.db, ctx.run.id, WORKER_STUCK_EVENT, ctx.ownerId, { worker_id: w.id, role: w.role, purpose: w.purpose, attempt: w.attempt, pattern: stuck, detail: result.error }, ctx.clock.now());
+      return finishWorker(ctx.db, w.id, outcomeOf(result), ctx.clock, ctx.ownerId);
+    },
+  });
   return { status: 'finished', worker: row, result };
 }
+
+/** A session the guard hook ended for repeating itself (issue #320), with the pattern it named. */
+export const WORKER_STUCK_EVENT = 'worker.stuck';
 
 function handleOf(adapter: ProviderAdapter, w: WorkerRecord): TaskHandle | null {
   const reattach = (adapter as { reattach?: (dir: string) => TaskHandle | null }).reattach;

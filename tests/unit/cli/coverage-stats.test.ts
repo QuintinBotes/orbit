@@ -108,6 +108,7 @@ function metrics(over: Partial<Metrics> = {}): Metrics {
     concurrency_overhead: { worker_queue_ms: 800, workers_measured: 5, worker_active_ms: 45_000, step_wait_ms: 100_000, step_wait_events: 4, overhead_ratio: 0.1 },
     stale_evidence_prevented: { evidence_invalidated: 2, reviews_invalidated: 1, deliveries_refused: 1, total: 4 },
     ui_defects: { discovered: 3, runs_with_ui_defects: 2 },
+    stuck_sessions: { total: 3, by_role: { implementer: 2, reviewer: 1 } },
     routes: [],
     missing: [],
     ...over,
@@ -128,6 +129,7 @@ describe('renderStats', () => {
     expect(out).toMatch(/concurrency overhead\s+10\.0%\s+queue 800ms over 5 worker\(s\), step waits 1\.7m \(4 events\), active 45\.0s\n/);
     expect(out).toMatch(/stale evidence prevented\s+4\s+2 evidence and 1 reviews invalidated, 1 deliveries refused\n/);
     expect(out).toMatch(/UI defects found\s+3\s+in 2 run\(s\)\n/);
+    expect(out).toMatch(/stuck sessions\s+3\s+implementer 2, reviewer 1\n/);
     expect(out).toMatch(/MODEL\s+PROVIDER\s+RECORDS\s+INPUT\s+OUTPUT\s+CACHE HIT\n/);
     expect(out).toMatch(/claude-sonnet-5-5\s+claude\s+6\s+1,000,000\s+70,000\s+40\.0%\n/);
     expect(out).toMatch(/\(unknown model\)\s+codex\s+3\s+234,567\s+19,000\s+-\n/);

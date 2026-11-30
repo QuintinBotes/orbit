@@ -268,6 +268,31 @@ export const LAB_SCENARIOS: readonly LabScenario[] = [
     expect: { state: 'SUCCEEDED', attempts: 2 },
   },
   {
+    id: 'stuck-session-continued',
+    issue: 320,
+    title: 'an implementer session the guard hook ended for repeating a denied call is recorded as stuck and continued in a new session, not spent as an attempt',
+    roles: {
+      implementer: [
+        {
+          // The fake runs no hooks: these are the denials the guard hook gives a session that repeats a failing check.
+          calls: [
+            ...Array.from({ length: 4 }, () => ({ name: 'Bash', input: { command: 'npm test' }, result: '1 failed', isError: true })),
+            { name: 'Bash', input: { command: 'npm test' }, result: 'Orbit stuck (repeat): this exact call already ran 4 times in a row with the same result.', isError: true },
+            { name: 'Bash', input: { command: 'npm test' }, result: 'Orbit stuck (denied-retry): this exact call was already denied, final.', isError: true },
+            { name: 'Bash', input: { command: 'npm test' }, result: 'Orbit stuck, session ended (denied-retry): 3 calls in a row were denied, so Orbit ends this session.', isError: true },
+          ],
+          outcome: 'hook_stopped',
+        },
+        GOOD_IMPLEMENTATION(),
+      ],
+    },
+    expect: { state: 'SUCCEEDED', attempts: 1 },
+    async inspect(lab, run) {
+      const stuck = lab.db().all<{ pattern: string }>("SELECT json_extract(data_json, '$.pattern') AS pattern FROM events WHERE run_id = ? AND type = 'worker.stuck'", run.id);
+      return stuck.length === 1 && stuck[0]!.pattern === 'denied-retry' ? [] : [`expected one worker.stuck event naming denied-retry, got ${JSON.stringify(stuck)}`];
+    },
+  },
+  {
     id: 'size-denial-blocks',
     issue: 157,
     title: 'the same tree denied for size twice blocks on a person naming the limit instead of spending attempts on it',

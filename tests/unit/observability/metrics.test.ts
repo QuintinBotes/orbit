@@ -281,6 +281,20 @@ describe('stale-evidence prevention and UI defects', () => {
   });
 });
 
+describe('stuck sessions (issue #320)', () => {
+  it('counts the sessions the guard hook ended as stuck, per role', () => {
+    const s = new Seed();
+    s.run('r1', 'SUCCEEDED');
+    s.run('r2', 'BLOCKED');
+    s.event('r1', 'worker.stuck', { worker_id: 'w1', role: 'implementer', pattern: 'denied-retry' });
+    s.event('r1', 'worker.stuck', { worker_id: 'w2', role: 'implementer', pattern: 'repeat' });
+    s.event('r2', 'worker.stuck', { worker_id: 'w3', role: 'reviewer', pattern: 'denials' });
+    s.event('r2', 'worker.turn-cap', { worker_id: 'w3', role: 'reviewer', cap: 30 });
+    expect(metricsFor(s.db).stuck_sessions).toEqual({ total: 3, by_role: { implementer: 2, reviewer: 1 } });
+    expect(metricsFor(new Seed().db).stuck_sessions).toEqual({ total: 0, by_role: {} });
+  });
+});
+
 describe('routes (issue #168)', () => {
   function outcome(s: Seed, runId: string, p: { model?: string; difficulty?: string | null; outcome: string; cost?: number | null; effort?: string; role?: string | null; ts?: number; evidenceRef?: string }): void {
     s.db.run(
@@ -384,7 +398,7 @@ describe('orbit stats', () => {
     const all = await stats(repo, ['--json']);
     expect(all.code).toBe(0);
     const j = JSON.parse(all.out) as Record<string, unknown>;
-    for (const key of ['verified_pass_rate', 'false_pass_rate', 'escalation_quality', 'duplicate_failures', 'time_to_green_ms', 'spend_per_accepted_task', 'token_usage', 'concurrency_overhead', 'stale_evidence_prevented', 'ui_defects', 'missing']) expect(j).toHaveProperty(key);
+    for (const key of ['verified_pass_rate', 'false_pass_rate', 'escalation_quality', 'duplicate_failures', 'time_to_green_ms', 'spend_per_accepted_task', 'token_usage', 'concurrency_overhead', 'stale_evidence_prevented', 'ui_defects', 'stuck_sessions', 'missing']) expect(j).toHaveProperty(key);
     expect((j.runs as { total: number }).total).toBe(2);
 
     const recent = JSON.parse((await stats(repo, ['--json', '--since', '2d'])).out) as { runs: { total: number }; spend_per_accepted_task: { per_accepted_usd: number }; time_to_green_ms: { median: number } };

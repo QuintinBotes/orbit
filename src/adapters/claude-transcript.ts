@@ -21,6 +21,7 @@ import { schemaErrors } from '../core/schema.ts';
 import { STRICT_PLUGIN_POLICY, pluginRefusal, workerPlugins, type PluginCheck, type WorkerPlugin } from './claude-plugins.ts';
 import type { ExitRecord } from './shim.ts';
 import type { ProviderEvent, TaskResult, TaskStatus, UsageReport } from './types.ts';
+import { stuckEnd, type StuckPattern } from '../policy/stuck.ts';
 
 /** `system/api_retry` and `assistant.error` values that mean the credential or account must be fixed by a person. */
 export const CLAUDE_AUTH_ERRORS: readonly string[] = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold'];
@@ -47,6 +48,7 @@ export const CLAUDE_END_REASONS = [
   'crashed',
   'spawn_failed',
   'unsafe_session',
+  'stuck',
 ] as const;
 export type ClaudeEndReason = (typeof CLAUDE_END_REASONS)[number];
 
@@ -66,6 +68,8 @@ export interface ClaudeTaskResult extends TaskResult {
    * (null: refused). Absent when there was none.
    */
   plugins?: WorkerPlugin[];
+  /** The pattern the guard hook ended a stuck session on (issue #320); absent for any other end. */
+  stuck?: StuckPattern;
 }
 
 export interface ClassifyInput {
@@ -117,6 +121,11 @@ export function classifyClaudeTranscript(input: ClassifyInput): ClaudeTaskResult
 
   if (exit.timedOut) return end('timeout', 'timeout', `timed out; the shim sent ${exit.escalation.join(', ') || 'no signal'}`);
   if (exit.cancelled) return end('cancelled', 'interrupted', 'cancelled by a signal to the worker');
+
+  // The guard hook ended the session for repeating itself (issue #320): it has no answer, and it is not a crash. A
+  // session that went on to give its answer anyway is judged on that answer.
+  const stuck = result?.structured_output === undefined ? stuckEnd(events) : null;
+  if (stuck) return { ...end('failed', 'stuck', `the guard hook stopped the session as stuck (${stuck.pattern}) on ${stuck.tool}${stuck.target ? ` ${stuck.target}` : ''}`), stuck: stuck.pattern };
 
   if (!result) {
     // Exit 0, 130 or 143 without a result is how claude ends on SIGINT or
