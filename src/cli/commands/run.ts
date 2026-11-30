@@ -27,13 +27,14 @@ export const RUN_OPTIONS: OptionSpec = {
   mode: { type: 'string', description: 'supervised, autonomous, autonomous-delivery or release; validated exactly as if the policy file said it', valueName: 'mode' },
   policy: { type: 'string', description: 'policy file (default: .orbit/config.yaml)', valueName: 'path' },
   environment: { type: 'string', description: 'release mode: deploy only to this environment of the release profile (refused when it is not defined or not allowed for the branch); default: every environment the branch is allowed for', valueName: 'name' },
+  'force-duplicate': { type: 'boolean', description: 'with --issue: run it even when an open pull request is linked as closing it' },
   'approve-plan': { type: 'boolean', description: 'wait for the owner to approve the plan before implementation' },
   'fail-before': { type: 'string', description: 'off, advisory or required: raise verification.fail_before for this run (whether new tests must fail on the base revision); refused when lower than the policy', valueName: 'mode' },
   foreground: { type: 'boolean', description: 'drive the run in this terminal (the default when no service is running); Ctrl-C pauses it' },
   detach: { type: 'boolean', description: 'create the run and leave it to the service' },
 };
 
-export const RUN_USAGE = 'orbit run (--goal "<goal>" | --issue <number|url>) [--mode <mode>] [--environment <name>] [--fail-before <mode>] [--approve-plan] [--policy <path>] [--foreground | --detach]';
+export const RUN_USAGE = 'orbit run (--goal "<goal>" | --issue <number|url>) [--mode <mode>] [--environment <name>] [--fail-before <mode>] [--approve-plan] [--force-duplicate] [--policy <path>] [--foreground | --detach]';
 
 export async function runCommand(args: Args, ctx: CliContext): Promise<number> {
   const usage = RUN_USAGE;
@@ -78,7 +79,8 @@ export async function runCommand(args: Args, ctx: CliContext): Promise<number> {
   // The issue is read once, here, and judged before any state exists or any model is called: a closed, locked or
   // blocked issue, a pull request, another repository's issue and a body that is not a spec are each refused in one line.
   let issue: IssueGoal | null = null;
-  if (issueRef !== null) ({ issue, goal, config } = await issueRunInput(ctx, repo, config, issueRef));
+  if (issueRef !== null) ({ issue, goal, config } = await issueRunInput(ctx, repo, config, issueRef, { forceDuplicate: args.bool('force-duplicate') }));
+  else if (args.bool('force-duplicate')) throw new UsageError('--force-duplicate applies only with --issue', usage);
 
   // Whether a service will pick the run up decides who drives it, and that decides what admission can judge.
   // Reading it must not create the state database: a refused run leaves no state behind.
@@ -126,11 +128,12 @@ export async function runCommand(args: Args, ctx: CliContext): Promise<number> {
 
 /**
  * Read the issue once and judge it before any state exists or any model is called (intake/issue.ts): a closed, locked
- * or blocked issue, a pull request, another repository's issue and a body that is not a spec are each refused in one
- * line (POLICY_DENIED). Returns the frozen issue goal, the run's goal text and the policy the run starts with.
+ * or blocked issue, one with an open pull request linked as closing it (unless `forceDuplicate`), a pull request,
+ * another repository's issue and a body that is not a spec are each refused in one line (POLICY_DENIED). Returns the
+ * frozen issue goal, the run's goal text and the policy the run starts with.
  */
-export async function issueRunInput(ctx: CliContext, repo: string, config: OrbitConfig, ref: IssueRef): Promise<{ issue: IssueGoal; goal: string; config: OrbitConfig }> {
-  const issue = await intakeIssue({ ref, reader: await issueReader(ctx, repo, config), now: ctx.clock.now() });
+export async function issueRunInput(ctx: CliContext, repo: string, config: OrbitConfig, ref: IssueRef, opts: { forceDuplicate?: boolean } = {}): Promise<{ issue: IssueGoal; goal: string; config: OrbitConfig }> {
+  const issue = await intakeIssue({ ref, reader: await issueReader(ctx, repo, config), now: ctx.clock.now(), forceDuplicate: opts.forceDuplicate === true });
   // A bug runs as a repair: its new test must fail on the base revision. Like --fail-before, this only raises the policy.
   return { issue, goal: issueGoalText(issue), config: issue.kind === 'bug' ? (raiseFailBefore(config, 'required') ?? config) : config };
 }

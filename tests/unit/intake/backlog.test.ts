@@ -34,6 +34,21 @@ function backlog(specs: [number, { open?: boolean; labels?: string[]; blockedBy?
 
 const plan = (issues: IssueInfo[], owned: [number, string][] = []) => planBacklog(issues, { label: READY, humanLabel: HUMAN, owned: new Map(owned) });
 
+describe('#324: an issue with an open pull request linked as closing it', () => {
+  it('waits with that reason instead of entering the frontier; Orbit\'s own run keeps its own reason', () => {
+    const linked = new Map([
+      [2, [{ number: 12, url: 'https://github.com/acme/app/pull/12' }]],
+      [3, [{ number: 13, url: '' }]],
+    ]);
+    const p = planBacklog(backlog([[1, {}], [2, {}], [3, {}]]), { label: READY, humanLabel: HUMAN, owned: new Map([[3, 'run orb-1 is unfinished']]), linked });
+    expect(p.frontier.map((f) => f.number)).toEqual([1]);
+    expect(p.held).toEqual([
+      { number: 2, title: 'Issue 2', reason: 'has an open pull request: #12 (https://github.com/acme/app/pull/12) linked as closing it; it runs once that is closed without merging', blockedBy: [] },
+      { number: 3, title: 'Issue 3', reason: 'run orb-1 is unfinished', blockedBy: [] },
+    ]);
+  });
+});
+
 describe('the frontier', () => {
   it('story 1: of A, B and C where B blocks C, A and B are the frontier and C waits for B', () => {
     const p = plan(backlog([[1, { title: 'A' }], [2, { title: 'B' }], [3, { title: 'C', blockedBy: [2] }]]));

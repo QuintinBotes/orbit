@@ -1,0 +1,2 @@
+section: 4
+| #324 | `orbit run --issue` refuses an issue with an open pull request linked as closing it, names it, and runs it with `--force-duplicate`; `orbit queue` holds such an issue with that reason and never runs it. | `intake/issue.ts:intakeIssue`, `intake/github.ts:openLinkedPullRequests`, `intake/backlog.ts:planBacklog`, `cli/commands/queue.ts` | U/intake/issue.test.ts, U/intake/backlog.test.ts, I/cli/issue-run.test.ts, I/cli/queue.test.ts | done |

@@ -8,7 +8,7 @@ import { OrbitError } from '../../../src/core/errors.ts';
 import type { ExecResult } from '../../../src/core/exec.ts';
 import { sha256 } from '../../../src/core/hash.ts';
 import type { PlannerOutput } from '../../../src/contract/model-outputs.ts';
-import { FakeIssueReader, GhIssueReader, parseBlockedBy, parseIssue } from '../../../src/intake/github.ts';
+import { FakeIssueReader, GhIssueReader, parseBlockedBy, parseIssue, parseLinkedPullRequests } from '../../../src/intake/github.ts';
 import { alignPlanToIssue, unansweredIssueCriteria, intakeIssue, issueGoalText, issuePlannerTask, issuePromptBlocks, parseIssueRef, readIssueGoal, writeIssueGoal, ISSUE_BODY_MAX_CHARS, type IssueGoal } from '../../../src/intake/issue.ts';
 
 const SPEC = readFileSync(fileURLToPath(new URL('../../fixtures/specs/calc-mul.md', import.meta.url)), 'utf8');
@@ -141,6 +141,20 @@ describe('issue intake', () => {
     // A reference to another repository is refused before anything is read.
     expect(reader.reads).not.toContain(4);
     expect((await at(8)).details?.problems).toHaveLength(3);
+  });
+
+  it('#324: refuses an issue with an open pull request linked as closing it and names it; --force-duplicate runs it anyway', async () => {
+    const reader = fake();
+    reader.put({ number: 4, body: SPEC, linkedPullRequests: [12] });
+    reader.put({ number: 5, body: SPEC, linkedPullRequests: [12, 14] });
+    const one = await refuse(intakeIssue({ ref: parseIssueRef('4'), reader, now: 0 }));
+    expect(one.code).toBe('POLICY_DENIED');
+    expect(one.message).toBe('issue acme/app#4 already has an open pull request: #12 (https://github.test/acme/app/pull/12) linked as closing it; review or close that first, or run it anyway with --force-duplicate');
+    // Not an edit of the issue: the queue skips it and hands nothing to a person.
+    expect(one.details).toMatchObject({ pull_requests: [{ number: 12 }] });
+    expect(one.details?.edit_issue).toBeUndefined();
+    expect((await refuse(intakeIssue({ ref: parseIssueRef('5'), reader, now: 0 }))).message).toContain('open pull requests: #12 (https://github.test/acme/app/pull/12), #14 (');
+    expect((await intakeIssue({ ref: parseIssueRef('4'), reader, now: 0, forceDuplicate: true })).number).toBe(4);
   });
 
   it('says in one line when gh is not logged in or the rate limit is reached', async () => {
@@ -307,6 +321,24 @@ describe('gh issue reader', () => {
       // Only what gh needs: no GITHUB_TOKEN, nothing else from the caller's environment.
       expect(Object.keys(c.env).sort()).toEqual(['GH_NO_UPDATE_NOTIFIER', 'GH_PAGER', 'GH_PROMPT_DISABLED', 'GH_TELEMETRY', 'HOME', 'NO_COLOR', 'PATH']);
     }
+  });
+
+  it("#324: reads the issue's closing pull requests with one GraphQL query on stdin, and keeps only the open ones", async () => {
+    const nodes = [
+      { number: 12, url: 'https://github.com/acme/app/pull/12', state: 'OPEN' },
+      { number: 9, url: 'https://github.com/acme/app/pull/9', state: 'MERGED' },
+      { number: 8, url: 'https://github.com/acme/app/pull/8', state: 'CLOSED' },
+    ];
+    const { reader: r, calls } = reader([{ stdout: JSON.stringify({ data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } }) }]);
+    expect(await r.openLinkedPullRequests(42)).toEqual([{ number: 12, url: 'https://github.com/acme/app/pull/12' }]);
+    expect(calls[0]!.argv).toEqual(['gh', 'api', '-H', 'Accept: application/vnd.github+json', 'graphql', '--input', '-']);
+    const body = JSON.parse(calls[0]!.input!) as { query: string; variables: unknown };
+    expect(body.query).toContain('closedByPullRequestsReferences');
+    expect(body.variables).toEqual({ owner: 'acme', name: 'app', number: 42 });
+    // A failed read is never taken as no pull request.
+    await expect(reader([{ exitCode: 1, stderr: 'HTTP 502' }]).reader.openLinkedPullRequests(42)).rejects.toMatchObject({ code: 'PROVIDER_TRANSIENT' });
+    expect(() => parseLinkedPullRequests('{"data":{"repository":{"issue":null}}}')).toThrow(/no closing pull requests/);
+    expect(() => parseLinkedPullRequests('{"data":{"repository":{"issue":{"closedByPullRequestsReferences":{"nodes":[{"state":"OPEN"}]}}}}}')).toThrow(/no number/);
   });
 
   it('reads a host without issue dependencies as an issue with no blockers', async () => {

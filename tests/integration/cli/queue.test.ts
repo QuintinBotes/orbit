@@ -586,6 +586,21 @@ describe('orbit queue without a run', () => {
     expect(lines[1]).toMatchObject({ type: 'queue', stop: { kind: 'empty' }, issues: [], remaining: { frontier: [], cycles: [[1, 2]] } });
   });
 
+  it('#324: an issue someone already has in an open pull request waits with that reason and is never run, which is no failed run', async () => {
+    const l = lab();
+    put(l, 1, 'sub', { linkedPullRequests: [12] });
+    const list = await cli(l, ['queue', 'list', '--base', 'next', '--policy', l.configPath]);
+    expect(list.code, list.err).toBe(0);
+    expect(list.out).toContain('#1 Add sub: has an open pull request: #12 (https://github.test/acme/app/pull/12) linked as closing it; it runs once that is closed without merging');
+    const r = await cli(l, ['queue', 'run', '--base', 'next', '--policy', l.configPath]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('queue stopped: the frontier is empty');
+    expect(record(l).issues).toEqual([]);
+    expect(existsSync(stateDbPath(l.repo))).toBe(false);
+    expect(issues(l).writes).toEqual([]);
+    expect(argvCalls(l)).toEqual([]);
+  });
+
   it('an issue that already has an unfinished run is held with the reason, never started twice (#139)', async () => {
     const l = lab();
     put(l, 1, 'sub');
