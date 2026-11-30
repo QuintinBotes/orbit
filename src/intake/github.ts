@@ -335,6 +335,10 @@ export interface FakeIssue {
   subIssues?: number[];
   /** Numbers of open pull requests linked as closing this issue. */
   linkedPullRequests?: number[];
+  /** The linked-pull-request lookup fails with a transient error. */
+  linkedLookupFails?: boolean;
+  /** Linked only from the second lookup on: a pull request opened after the queue looked. */
+  linkedFromSecondLookup?: number[];
 }
 
 interface FakeIssueState {
@@ -345,6 +349,8 @@ interface FakeIssueState {
   comments?: { number: number; body: string }[];
   /** Every write, in order: "label #3 ready-for-human", "comment #3", "close #3". */
   writes?: string[];
+  /** Linked-pull-request lookups so far, by issue number. */
+  linkedLookups?: Record<number, number>;
   /** The next read fails once with this error. */
   failNext?: { code: 'AUTH_EXPIRED' | 'PROVIDER_TRANSIENT' | 'PROVIDER_UNAVAILABLE'; message: string; retryAfterMs?: number } | null;
 }
@@ -366,7 +372,7 @@ export class FakeIssueReader implements IssueTracker {
   private read(): FakeIssueState {
     if (!existsSync(this.statePath)) return { issues: [], reads: [], comments: [], writes: [] };
     const s = JSON.parse(readFileSync(this.statePath, 'utf8')) as Partial<FakeIssueState>;
-    return { issues: s.issues ?? [], reads: s.reads ?? [], failNext: s.failNext ?? null, comments: s.comments ?? [], writes: s.writes ?? [] };
+    return { issues: s.issues ?? [], reads: s.reads ?? [], failNext: s.failNext ?? null, comments: s.comments ?? [], writes: s.writes ?? [], linkedLookups: s.linkedLookups ?? {} };
   }
 
   private write(s: FakeIssueState): void {
@@ -452,7 +458,13 @@ export class FakeIssueReader implements IssueTracker {
 
   async openLinkedPullRequests(number: number): Promise<LinkedPullRequest[]> {
     assertIssueNumber(number);
-    return (this.issue(number)?.linkedPullRequests ?? []).map((n) => ({ number: n, url: `https://github.test/${this.repo}/pull/${n}` }));
+    const s = this.read();
+    const i = s.issues.find((x) => x.number === number);
+    if (i?.linkedLookupFails) throw new OrbitError('PROVIDER_TRANSIENT', `gh api graphql failed (exit 1): HTTP 502 (linked pull requests of #${number})`);
+    const seen = (s.linkedLookups ?? {})[number] ?? 0;
+    s.linkedLookups = { ...s.linkedLookups, [number]: seen + 1 };
+    this.write(s);
+    return [...(i?.linkedPullRequests ?? []), ...(seen > 0 ? (i?.linkedFromSecondLookup ?? []) : [])].map((n) => ({ number: n, url: `https://github.test/${this.repo}/pull/${n}` }));
   }
 
   async getIssue(number: number): Promise<IssueInfo> {

@@ -49,6 +49,14 @@ describe('#324: an issue with an open pull request linked as closing it', () => 
   });
 });
 
+describe('#324: precedence', () => {
+  it('an issue that is both linked and blocked reports linked', () => {
+    const linked = new Map([[2, [{ number: 12, url: '' }]]]);
+    const p = planBacklog(backlog([[1, {}], [2, { blockedBy: [1] }]]), { label: READY, humanLabel: HUMAN, owned: new Map(), linked });
+    expect(p.held[0]!.reason).toContain('has an open pull request: #12');
+  });
+});
+
 describe('the frontier', () => {
   it('story 1: of A, B and C where B blocks C, A and B are the frontier and C waits for B', () => {
     const p = plan(backlog([[1, { title: 'A' }], [2, { title: 'B' }], [3, { title: 'C', blockedBy: [2] }]]));

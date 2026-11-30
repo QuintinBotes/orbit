@@ -601,6 +601,25 @@ describe('orbit queue without a run', () => {
     expect(argvCalls(l)).toEqual([]);
   });
 
+  it('#324: a failed linked-pull-request check holds only that issue, and the rest of the queue still runs', async () => {
+    const l = lab();
+    put(l, 1, 'sub', { linkedLookupFails: true });
+    put(l, 2, 'div');
+    const list = await cli(l, ['queue', 'list', '--base', 'next', '--policy', l.configPath]);
+    expect(list.code, list.err).toBe(0);
+    expect(list.out).toContain('#1 Add sub: the check for linked pull requests failed');
+    expect(list.out).toContain('#2 Add div');
+  });
+
+  it('#324: a pull request linked after the queue looked makes the run refuse: the issue is skipped, no failed run', async () => {
+    const l = lab();
+    put(l, 1, 'sub', { linkedFromSecondLookup: [12] });
+    const r = await cli(l, ['queue', 'run', '--base', 'next', '--policy', l.configPath]);
+    expect(r.code, r.err).toBe(0);
+    expect(outcomes(record(l))).toEqual([[1, 'skipped', 0]]);
+    expect(existsSync(stateDbPath(l.repo))).toBe(false);
+  });
+
   it('an issue that already has an unfinished run is held with the reason, never started twice (#139)', async () => {
     const l = lab();
     put(l, 1, 'sub');
