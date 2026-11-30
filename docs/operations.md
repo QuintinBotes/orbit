@@ -542,7 +542,9 @@ nothing can open (`gate-deadlock`). Runs that stopped holding a verified candida
 their own, in the header and as `runs.verified_undelivered` in `--json`. The rules are in
 [decision 0018](decisions/0018-run-end-record.md). `orbit report` and `orbit
 timeline` show the same fields for one run. Runs that ended before Orbit
-recorded them show no class and version `unknown`. `orbit gc` deletes the run
+recorded them show no class and version `unknown`. `stuck_sessions` counts the
+worker sessions the guard hook ended as stuck, per role (see
+[Stuck worker sessions](#stuck-worker-sessions)). `orbit gc` deletes the run
 directories and worktrees of finished runs that ended more than
 `retention.keep_runs_days` ago (`--keep-days 0`: every finished run now).
 Database rows stay and `BLOCKED` runs are never touched. A run whose worktrees
@@ -1199,6 +1201,32 @@ minutes for `IMPLEMENTING`, 15 for `RECOVERING`) is abandoned, its workers are
 stopped, and the run moves to `RECOVERING`. The watchdog never steals a lease:
 a dead controller's leases expire on their own, and the next controller takes
 them over.
+
+### Stuck worker sessions
+
+A worker session that loops prints, so the watchdog sees it as busy. Orbit's
+guard hook stops it instead, from the tool calls the session's transcript
+records, with no model asked
+([decision 0024](decisions/0024-stuck-sessions.md)):
+
+- the same call (tool and input) run 4 times in a row with the same result is
+  denied the fifth time as `Orbit stuck (repeat)`, with what to do instead;
+- two calls that alternated for 6 cycles with unchanged results are denied the
+  same way, as `Orbit stuck (alternation)`;
+- a call the hook already denied is denied again as `Orbit stuck
+  (denied-retry)`: "already denied, final";
+- the third denial in a row ends the session (`Orbit stuck, session ended
+  (<pattern>)`).
+
+A successful Edit, Write or NotebookEdit resets the count, so reading a file
+again or running a check again after an edit is not a repeat. The limits are
+fixed, not configured. A session ended this way is recorded with end reason
+`stuck` and a `worker.stuck` event naming the pattern, and `orbit stats`
+counts stuck sessions per role. An implementer session stopped as stuck is not
+an attempt of its own: one more session of the same attempt continues in the
+same worktree, told the pattern. A second stuck session in the same attempt is
+verified like any other ended session. Codex and Muse sessions run no Orbit
+hook, so this applies to Claude sessions only.
 
 ## Recovery behaviour
 

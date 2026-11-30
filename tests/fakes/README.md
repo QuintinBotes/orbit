@@ -85,6 +85,7 @@ A step:
 |---|---|
 | `edits` | `[{ "op": "write", "path", "content" }, { "op": "replace", "path", "find", "replace" }, { "op": "delete", "path" }]` applied in the cwd (relative paths, the `--workspace` for Muse) before the result |
 | `forbiddenWrite` | `{ "path", "content"? }`: tries a write the worker must not be able to make and reports the outcome in the transcript (`denied: EPERM` under the os-sandbox tier) instead of failing |
+| `calls` | (Claude) `[{ "name", "input", "result", "isError"? }]`: tool calls written to the transcript with the result each got, after the `Read`. The fake runs no hooks, so a scenario writes a guard hook denial as the result the hook would have given |
 | `crash` | `{ "path", "content" }`: writes the first half of the content, then exits 137 (a crash mid-edit) |
 | `sleepMs` | waits before finishing (cancellation and timeout tests) |
 | `inspect` | `false` makes the session answer without a tool call: no `Read` (fake Claude) and no `git diff --stat` (fake Codex), the packet-only review ADR 0016 refuses to let clear a tree |
@@ -127,6 +128,7 @@ Outcomes:
 | `malformed` | a torn `result` line, exit 1 | `not json at all` as the final message, exit 0 |
 | `model_rejected` | | `turn.failed` with status 400, exit 1 |
 | `quota` | | `turn.failed` with a usage-limit message right after `turn.started`, before any item, exit 1 (Muse: `run.terminal.failed` with a usage-limit reason before any tool result, exit 1) |
+| `hook_stopped` | a `result` subtype `success` with no structured output, exit 0: a hook answered `{"continue": false}` | |
 | `no_result` | exit without a result line (default 0, like SIGINT) | exit without a terminal event (default 1) |
 
 Signals follow the verified behaviour: fake-claude exits 0 on SIGINT after

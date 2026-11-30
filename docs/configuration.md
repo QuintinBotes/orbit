@@ -400,6 +400,11 @@ gets one more session of the same attempt in the same worktree
 (`budget.turn-extension`), once per attempt, instead of having its unfinished
 work verified and diagnosed. The inquisitor and the curator keep their own caps.
 
+A session that repeats a call, or retries one the guard hook denied, is stopped
+before its cap with no setting to change: the limits (4 identical calls, 6
+alternation cycles, 3 denials in a row) are fixed until the benchmark shows a
+reason to tune them. See [stuck worker sessions](operations.md#stuck-worker-sessions).
+
 ```yaml
 scheduler:
   turn_cap: {floor: 10, ceiling: 30, default: 30, reminder_fraction: 0.8}

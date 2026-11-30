@@ -122,6 +122,29 @@ describe('classifyClaudeTranscript', () => {
   });
 });
 
+describe('classifyClaudeTranscript: stuck sessions (issue #320)', () => {
+  const use = (id: string, command: string) => ({ type: 'assistant', message: { id: `m_${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  const res = (id: string, text: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: true }] } });
+  const STOPPED = { type: 'result', subtype: 'success', is_error: false, api_error_status: null, session_id: 's1', result: '', modelUsage: MODEL_USAGE, terminal_reason: 'completed' };
+  const ENDED = 'Orbit stuck, session ended (denied-retry): 3 calls in a row were denied, so Orbit ends this session. this exact call was already denied, final.';
+
+  it('names a session the guard hook ended as stuck, with its pattern, instead of a missing answer', () => {
+    const r = classify([INIT, use('t1', 'gh pr merge 1'), res('t1', 'Orbit policy (bash.publish): no'), use('t2', 'gh pr merge 1'), res('t2', ENDED), STOPPED]);
+    expect(r).toMatchObject({ status: 'failed', reason: 'stuck', stuck: 'denied-retry', structured: null });
+    expect(r.error).toBe('the guard hook stopped the session as stuck (denied-retry) on Bash gh pr merge 1');
+    // Also when the CLI wrote no result line after the stop.
+    expect(classify([INIT, use('t2', 'gh pr merge 1'), res('t2', ENDED)])).toMatchObject({ reason: 'stuck', stuck: 'denied-retry' });
+  });
+
+  it('a stuck denial that did not end the session, or a session that still gave its answer, is not stuck', () => {
+    const { structured_output: _drop, ...noOutput } = SUCCESS;
+    expect(classify([INIT, use('t1', 'npx vitest run'), res('t1', 'Orbit stuck (repeat): this exact call already ran 4 times'), noOutput])).toMatchObject({ reason: 'structured_output_missing' });
+    const r = classify([INIT, use('t1', 'gh pr merge 1'), res('t1', ENDED), SUCCESS]);
+    expect(r).toMatchObject({ status: 'succeeded', reason: 'success' });
+    expect(r.stuck).toBeUndefined();
+  });
+});
+
 describe('claudeUsage', () => {
   it('sums modelUsage over every model and names the one that cost most (content fallback switches models)', () => {
     const u = claudeUsage([INIT as Record<string, unknown>, SUCCESS]);

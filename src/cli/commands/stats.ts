@@ -86,6 +86,7 @@ export function renderStats(m: Metrics): string {
     ['concurrency overhead', pct(m.concurrency_overhead.overhead_ratio), `queue ${dur(m.concurrency_overhead.worker_queue_ms)} over ${m.concurrency_overhead.workers_measured} worker(s), step waits ${dur(m.concurrency_overhead.step_wait_ms)} (${m.concurrency_overhead.step_wait_events} events), active ${dur(m.concurrency_overhead.worker_active_ms)}`],
     ['stale evidence prevented', String(m.stale_evidence_prevented.total), `${m.stale_evidence_prevented.evidence_invalidated} evidence and ${m.stale_evidence_prevented.reviews_invalidated} reviews invalidated, ${m.stale_evidence_prevented.deliveries_refused} deliveries refused`],
     ['UI defects found', String(m.ui_defects.discovered), `in ${m.ui_defects.runs_with_ui_defects} run(s)`],
+    ['stuck sessions', String(m.stuck_sessions.total), Object.entries(m.stuck_sessions.by_role).map(([role, n]) => `${role} ${n}`).join(', ') || 'none'],
   ];
   const span = `${m.window.from === null ? 'the beginning' : new Date(m.window.from).toISOString()} to ${m.window.to === null ? 'now' : new Date(m.window.to).toISOString()}`;
   const started = m.window.orbit_version === null ? '' : ` started by Orbit ${m.window.orbit_version},`;

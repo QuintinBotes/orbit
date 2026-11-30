@@ -122,6 +122,13 @@ if (step.inspect !== false) {
   assistant([{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: 'README.md' } }]);
   toolResult('toolu_read', 'ok');
 }
+// Tool calls replayed as the transcript records them, with the result the session got (a guard hook denial included);
+// the fake runs no hooks, so a scenario writes the denials the hook would have given.
+for (const [i, c] of (step.calls ?? []).entries()) {
+  const id = `toolu_call${i}`;
+  assistant([{ type: 'tool_use', id, name: c.name, input: c.input ?? {} }]);
+  toolResult(id, c.result ?? 'ok', c.isError === true);
+}
 if (step.crash) crashMidEdit(cwd, step.crash);
 if (step.sleepMs) await sleep(step.sleepMs);
 if (interrupted) process.exit(0);
@@ -151,6 +158,11 @@ switch (step.outcome ?? 'success') {
     process.exit(step.exitCode ?? 0);
     break;
   }
+  case 'hook_stopped':
+    // A hook answered {"continue": false}: the session stops with no answer.
+    out({ ...baseResult, subtype: 'success', is_error: false, api_error_status: null, terminal_reason: 'completed', result: '' });
+    process.exit(0);
+    break;
   case 'auth_failure':
     out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 4, retry_delay_ms: 500, error_status: 401, error: 'authentication_failed', session_id: sessionId });
     if (step.hangAfterRetry) await sleep(step.hangAfterRetry);

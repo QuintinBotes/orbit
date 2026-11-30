@@ -133,6 +133,8 @@ export interface Metrics {
   };
   stale_evidence_prevented: { evidence_invalidated: number; reviews_invalidated: number; deliveries_refused: number; total: number };
   ui_defects: { discovered: number; runs_with_ui_defects: number };
+  /** Worker sessions the guard hook ended for repeating themselves (issue #320), per role, from `worker.stuck` events. */
+  stuck_sessions: { total: number; by_role: Record<string, number> };
   /** One entry per route with a recorded outcome, in a stable order (issue #168). */
   routes: RouteMetric[];
   /** Measurements these records could not provide, in words. */
@@ -248,9 +250,17 @@ export function metricsFor(db: OrbitDb, window: MetricsWindow = {}): Metrics {
     concurrency_overhead: overhead,
     stale_evidence_prevented: { evidence_invalidated: evidenceInvalidated, reviews_invalidated: reviewsInvalidated, deliveries_refused: deliveriesRefused, total: evidenceInvalidated + reviewsInvalidated + deliveriesRefused },
     ui_defects: { discovered: ui.discovered, runs_with_ui_defects: ui.runs },
+    stuck_sessions: stuckSessions(db, inWindow, params),
     routes: routeMetrics(db, inWindow, params, missing),
     missing,
   };
+}
+
+function stuckSessions(db: OrbitDb, inWindow: string, params: Param[]): Metrics['stuck_sessions'] {
+  const rows = db.all<{ role: string | null; n: number }>(`SELECT json_extract(data_json, '$.role') AS role, COUNT(*) AS n FROM events WHERE type = 'worker.stuck' AND ${inWindow} GROUP BY role ORDER BY role`, ...params);
+  const byRole: Record<string, number> = {};
+  for (const r of rows) byRole[r.role ?? 'unknown'] = r.n;
+  return { total: rows.reduce((t, r) => t + r.n, 0), by_role: byRole };
 }
 
 /** A bound parameter of the window: a time bound, or the Orbit version asked for. */
