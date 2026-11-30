@@ -36,10 +36,14 @@ import { BUILTIN_PROTECTED_PATHS, HOME_CREDENTIAL_PATHS, credentialGlobsOf } fro
 import { compileGlobs, globBases, hasGlobChars, stripDotSlash, type PathMatcher } from './globs.ts';
 import { canonicalize, isCaseInsensitiveFs, orbitTmpRoots, relativeInside, resolveDetailed, toPosix } from './paths.ts';
 import { hostAllowed, normalizeHost } from './hosts.ts';
-import { BASH_CATEGORIES_BY_SEVERITY, classifyBash, type BashCommandInfo, type BashRead, type BashWrite } from './bash.ts';
+import { BASH_CATEGORIES_BY_SEVERITY, classifyBash, type BashClassification, type BashCommandInfo, type BashRead, type BashWrite } from './bash.ts';
 import { DELIVERY_ACTIONS, DELIVERY_MODES, RELEASE_ACTIONS } from './config.ts';
 
+export type AuthorizationPolicy = Pick<PolicySnapshot, 'config' | 'effective_protected_paths'>;
+
 export interface AuthorizeContext {
+  /** Optional inspection of each top-level shell stage, in its actual pipeline and directory context. */
+  onBashPart?: (command: string, decision: AuthorizationDecision) => void;
   /** Absolute worktree root edits are confined to. Required for edit and bash; read uses it when given. */
   worktreeRoot?: string;
   /** Directory a bash command starts in (the hook input's cwd). Defaults to worktreeRoot. */
@@ -50,7 +54,7 @@ export interface AuthorizeContext {
   workerTmpDir?: string;
 }
 
-export function authorize(snapshot: PolicySnapshot, op: Operation, ctx: AuthorizeContext = {}): AuthorizationDecision {
+export function authorize(snapshot: AuthorizationPolicy, op: Operation, ctx: AuthorizeContext = {}): AuthorizationDecision {
   try {
     if (!op || typeof op !== 'object') return deny('op.invalid', 'operation is missing');
     const c = compiled(snapshot);
@@ -96,9 +100,9 @@ interface Compiled {
   homeCredential: PathMatcher;
 }
 
-const cache = new WeakMap<PolicySnapshot, Compiled>();
+const cache = new WeakMap<AuthorizationPolicy, Compiled>();
 
-function compiled(snapshot: PolicySnapshot): Compiled {
+function compiled(snapshot: AuthorizationPolicy): Compiled {
   const hit = cache.get(snapshot);
   if (hit) return hit;
   // Union with the built-ins and the config's own list, so a snapshot assembled
@@ -306,7 +310,13 @@ function authorizeBash(config: OrbitConfig, c: Compiled, command: unknown, ctx: 
     return deny('scope.no-root', 'the worktree root does not exist');
   }
   const cwd = ctx.cwd && isAbsolute(ctx.cwd) ? ctx.cwd : root;
-  const cls = classifyBash(command, { cwd, root, home: ctx.home ?? homedir() });
+  const onPart = ctx.onBashPart;
+  const cls = classifyBash(command, { cwd, root, home: ctx.home ?? homedir() },
+    onPart && ((part, info) => onPart(part, judgeBash(config, c, info, root, ctx))));
+  return judgeBash(config, c, cls, root, ctx);
+}
+
+function judgeBash(config: OrbitConfig, c: Compiled, cls: BashClassification, root: string, ctx: AuthorizeContext): AuthorizationDecision {
   if (!cls.parsed) return deny('bash.unparseable', `the command cannot be inspected: ${cls.reasons[0] ?? 'parse error'}`);
   if (cls.opaque) return deny('bash.opaque', `part of the command is hidden from inspection: ${cls.reasons[0] ?? 'opaque'}`);
 

@@ -36,7 +36,7 @@ import { LOGS_OPTIONS, logsCommand } from './commands/logs.ts';
 import { MAP_BUILD_USAGE, MAP_OPTIONS, MAP_QUERY_USAGE, mapBuildCommand, mapQueryCommand } from './commands/map.ts';
 import { MODELS_REFRESH_OPTIONS, modelsListCommand, modelsRefreshCommand } from './commands/models.ts';
 import { NOTIFY_TEST_OPTIONS, NOTIFY_TEST_USAGE, notifyTestCommand } from './commands/notify.ts';
-import { policyShowCommand } from './commands/policy.ts';
+import { policyShowCommand, policyCheckCommand, POLICY_CHECK_OPTIONS, POLICY_CHECK_USAGE } from './commands/policy.ts';
 import { RELEASE_RESOLVE_OPTIONS, RELEASE_RESOLVE_USAGE, releaseResolveCommand } from './commands/release.ts';
 import { EXPORT_OPTIONS, EXPORT_USAGE, exportCommand } from './commands/export.ts';
 import { REPORT_OPTIONS, reportCommand } from './commands/report.ts';
@@ -100,6 +100,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { name: 'gc', summary: 'apply artifact retention: delete the run directories and worktrees of finished runs older than retention.keep_runs_days', usage: GC_USAGE, options: GC_OPTIONS, run: gcCommand },
   { name: 'notify test', summary: 'send a test notification through the configured channels (desktop on Linux only, webhook, GitHub comment) and print each outcome', usage: NOTIFY_TEST_USAGE, options: NOTIFY_TEST_OPTIONS, run: notifyTestCommand },
   { name: 'policy show', summary: 'the frozen policy a run acts under, verified against its hash', usage: 'orbit policy show <run-id> [--json]', run: policyShowCommand },
+  { name: 'policy check', summary: 'explain the policy decision for a command, path or host', usage: POLICY_CHECK_USAGE, options: POLICY_CHECK_OPTIONS, run: policyCheckCommand },
 ];
 
 /** Commands Orbit runs on itself; they take their arguments verbatim and are not in the help text. */
@@ -209,7 +210,7 @@ export async function main(argv: readonly string[], overrides: Partial<CliContex
   // Messages name commands in the form that works for how this process was started (bin/orbit marks the plugin).
   setInvocationEnv(ctx.env);
   // An installed service starts a stable launcher; keep it pointing at this bundle, which changes on every plugin update.
-  if (!inWorker(ctx.env)) refreshServiceLauncher(ctx);
+  if (!inWorker(ctx.env) && !(argv[0] === 'policy' && argv[1] === 'check')) refreshServiceLauncher(ctx);
   const [first] = argv;
   try {
     if (first === undefined || first === '--help' || first === '-h' || first === 'help') {

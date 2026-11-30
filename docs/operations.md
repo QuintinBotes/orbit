@@ -243,6 +243,7 @@ Every command accepts `--repo <dir>`, `--json` and `--help`.
 | `orbit gc` | `--keep-days <n>` (0 prunes every finished run now; default `retention.keep_runs_days`), `--dry-run` |
 | `orbit release resolve <run-id>` | `--deployed`, `--not-deployed`, `--environment <name>`, `--by <name>`; see [Release mode safeguards](#release-mode-safeguards) |
 | `orbit policy show <run-id>` | none |
+| `orbit policy check` | One of `--command`, `--write`, `--read` or `--host`. Optional `--role` (default `implementer`), `--run <id>` for a hash-verified frozen policy, and `--json`. Exit 0 means allowed, 3 means denied. |
 | `orbit notify test` | `--policy <path>`; sends a test notification through each configured channel and prints each outcome (exit 1 when one failed). See [Notifications and remote answers](#notifications-and-remote-answers) |
 | `orbit models list` / `models refresh` | `--probe` on refresh |
 | `orbit learn list` | `--status`, `--kind`, `--search <text>`, `--global`, `--limit <n>` (default 50); the other `learn` commands are in [the learning layer](learning.md) |

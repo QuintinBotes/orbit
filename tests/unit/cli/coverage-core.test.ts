@@ -132,7 +132,7 @@ describe('help and version', () => {
 describe('dispatch', () => {
   it('names the subcommands of a group, and the known commands otherwise', async () => {
     expect((await run(['service'])).err).toContain('"orbit service" needs a subcommand: install, uninstall, status, run');
-    expect((await run(['policy', '--json'])).err).toContain('needs a subcommand: show');
+    expect((await run(['policy', '--json'])).err).toContain('needs a subcommand: show, check');
     // A word near no command ("wat" is now near "map").
     const unknown = await run(['frobnicate']);
     expect(unknown.err).toMatch(/unknown command "frobnicate"; commands: doctor, init, run/);

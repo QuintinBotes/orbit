@@ -242,7 +242,11 @@ export interface NotificationsConfig {
   };
 }
 
+export type PolicyQuery = { command: string } | { write: string } | { read: string } | { host: string };
+export type PolicyExample = PolicyQuery & { expect: 'allow' | 'deny'; name?: string; role?: BudgetRole };
+
 export interface OrbitConfig {
+  policy_examples?: PolicyExample[];
   version: 1;
   mode: RunMode;
   repository: {

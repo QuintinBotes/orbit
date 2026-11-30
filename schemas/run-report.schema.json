@@ -118,6 +118,7 @@
       "required": ["failed_reviewers"],
       "properties": { "failed_reviewers": { "type": "array", "items": { "type": "object" } } }
     },
+    "policy_checks": { "type": "array", "items": { "type": "string" } },
     "decisions": {
       "type": "array",
       "items": {

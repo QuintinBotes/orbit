@@ -13,6 +13,20 @@ types and contradictory settings are errors, all reported at once. Validate
 with `orbit doctor`. Workers can never edit this file: it is a built-in
 protected path.
 
+## policy_examples
+
+Use `policy_examples` to check an expectation against the resolved configuration whenever Orbit loads it. Each example accepts exactly one of `command`, `read`, `write` or `host`, and an `expect` value of `allow` or `deny`. Give examples a name for the doctor and run diagnostics. Path and shell examples are evaluated from the repository root, using the current filesystem.
+
+```yaml
+policy_examples:
+  - name: read-project-manifest
+    read: package.json
+    expect: allow
+  - name: delivery-belongs-to-controller
+    command: git push
+    expect: deny
+```
+
 ## mode
 
 ```yaml

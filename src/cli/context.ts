@@ -149,17 +149,17 @@ export function initialised(repoRoot: string): boolean {
 }
 
 /** Open the repository's state database. Without `create` a missing one is an error: reading commands must not conjure state. */
-export function openState(repoRoot: string, opts: { create?: boolean } = {}): OrbitDb {
+export function openState(repoRoot: string, opts: { create?: boolean; readOnly?: boolean } = {}): OrbitDb {
   const path = stateDbPath(repoRoot);
   if (!opts.create && !existsSync(path)) {
     // After "orbit init" the state database is simply not there yet: it appears with the first run. Say that, not "run init".
     if (initialised(repoRoot)) throw new OrbitError('NOT_FOUND', `no runs yet in ${repoRoot}; start one with: orbit run --goal "..."`, { path });
     throw new OrbitError('NOT_FOUND', `no Orbit state in ${repoRoot}; run ${orbitHint('init')}, then ${orbitHint('run')}`, { path });
   }
-  return openDb(path);
+  return openDb(path, { readOnly: opts.readOnly });
 }
 
-export async function withState<T>(repoRoot: string, fn: (db: OrbitDb) => Promise<T> | T, opts: { create?: boolean } = {}): Promise<T> {
+export async function withState<T>(repoRoot: string, fn: (db: OrbitDb) => Promise<T> | T, opts: { create?: boolean; readOnly?: boolean } = {}): Promise<T> {
   const db = openState(repoRoot, opts);
   try {
     return await fn(db);

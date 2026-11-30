@@ -138,7 +138,9 @@ interface State {
   knownCwd: boolean;
 }
 
-export function classifyBash(command: string, ctx: BashContext = {}): BashClassification {
+type PartObserver = (command: string, classification: BashClassification) => void;
+
+export function classifyBash(command: string, ctx: BashContext = {}, onPart?: PartObserver): BashClassification {
   const cwd = ctx.cwd ?? CWD_MARK;
   const state: State = {
     commands: [],
@@ -155,8 +157,12 @@ export function classifyBash(command: string, ctx: BashContext = {}): BashClassi
     state.parsed = typeof command === 'string';
     if (!state.parsed) state.reasons.push('command is not a string');
   } else {
-    classifySource(command, state, 0, cwd);
+    classifySource(command, state, 0, cwd, onPart);
   }
+  return classificationOf(state);
+}
+
+function classificationOf(state: State): BashClassification {
   const severities = [...state.commands.map((c) => c.category)];
   let category: BashCategory = 'read-only';
   if (!state.parsed || state.opaque) category = 'unknown';
@@ -173,7 +179,7 @@ export function classifyBash(command: string, ctx: BashContext = {}): BashClassi
 // ---------------------------------------------------------------------------
 // Walking the parsed command
 
-function classifySource(src: string, state: State, depth: number, base: string | null): void {
+function classifySource(src: string, state: State, depth: number, base: string | null, onPart?: PartObserver): void {
   if (depth > MAX_DEPTH) {
     markOpaque(state, 'command nests substitutions too deeply to inspect');
     return;
@@ -192,13 +198,25 @@ function classifySource(src: string, state: State, depth: number, base: string |
   }
   for (const cmd of parsed.commands) {
     const here = lookupBase(cwdByScope, cmd.scope);
-    for (const w of [...cmd.assigns, ...cmd.words]) for (const sub of w.subs) classifySource(sub, state, depth + 1, here);
+    const part = onPart ? { ...state, commands: [], writes: [], reads: [], reasons: [], opaque: false, parsed: true } : state;
+    for (const w of [...cmd.assigns, ...cmd.words]) for (const sub of w.subs) classifySource(sub, part, depth + 1, here);
     for (const r of cmd.redirects) {
-      for (const sub of r.target?.subs ?? []) classifySource(sub, state, depth + 1, here);
-      for (const sub of r.heredoc?.subs ?? []) classifySource(sub, state, depth + 1, here);
+      for (const sub of r.target?.subs ?? []) classifySource(sub, part, depth + 1, here);
+      for (const sub of r.heredoc?.subs ?? []) classifySource(sub, part, depth + 1, here);
     }
     const previous = (pipelines.get(cmd.pipeline) ?? []).filter((c) => c.stage < cmd.stage);
-    const cd = classifyCommand(cmd, here, state, depth, previous);
+    const cd = classifyCommand(cmd, here, part, depth, previous);
+    if (onPart) {
+      state.commands.push(...part.commands);
+      state.reads.push(...part.reads);
+      state.writes.push(...part.writes);
+      state.reasons.push(...part.reasons);
+      state.opaque ||= part.opaque;
+      state.parsed &&= part.parsed;
+      const label = [...cmd.assigns, ...cmd.words].map(w => w.raw);
+      for (const r of cmd.redirects) label.push((r.fd ?? '') + r.op, r.target?.raw ?? '');
+      onPart(label.join(' ').trim(), classificationOf(part));
+    }
     if (cd !== undefined) cwdByScope.set(cmd.scope.join('/'), cd);
   }
 }

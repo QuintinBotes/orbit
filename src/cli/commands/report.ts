@@ -1,3 +1,5 @@
+import { denialReplays } from '../../policy/denial-replay.ts';
+import { listDecisions } from '../../storage/decisions.ts';
 /**
  * `orbit report <run-id>`: the run's final report, or a live interim report
  * built from the same records while the run is still going. An interim
@@ -32,10 +34,23 @@ export async function reportCommand(args: Args, ctx: CliContext): Promise<number
     const finalJson = join(runDir, 'final.json');
     const asJson = args.bool('json');
     if (isTerminal(run.state) && !args.bool('interim') && existsSync(finalMd)) {
+      const checks = denialReplays(run.id, run.worktreePath, listDecisions(db, run.id, { kind: 'policy.deny' }));
       if (asJson) {
-        if (existsSync(finalJson)) ctx.io.out(withRunEnd(readFileSync(finalJson, 'utf8'), run));
+        if (existsSync(finalJson)) {
+          const saved = withRunEnd(readFileSync(finalJson, 'utf8'), run);
+          if (checks.length) {
+            const report = JSON.parse(saved);
+            ctx.io.out(JSON.stringify({ ...report, policy_checks: checks }, null, 2) + '\n');
+          } else ctx.io.out(saved);
+        }
         else json(ctx.io, buildFinalReport(db, run, { runDir, clock: ctx.clock, snapshot: snapshotOrNull(run.policyPath, run.policyHash) }));
-      } else ctx.io.out(readFileSync(finalMd, 'utf8'));
+      } else {
+        const saved = readFileSync(finalMd, 'utf8');
+        ctx.io.out(saved);
+        if (checks.length && !saved.includes('\n## Inspect policy denials\n')) {
+          ctx.io.out('\n## Inspect policy denials\n\n' + checks.map(c => '    ' + c).join('\n') + '\n');
+        }
+      }
       return EXIT.OK;
     }
     const report = buildFinalReport(db, run, { runDir, clock: ctx.clock, snapshot: snapshotOrNull(run.policyPath, run.policyHash) });
