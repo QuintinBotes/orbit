@@ -209,6 +209,34 @@ export function renderWorkerPrompt(input: WorkerPromptInput): string {
   return prompt;
 }
 
+/** One owner note as a prompt shows it (issue #310). */
+export interface PromptOwnerNote {
+  by: string;
+  /** Epoch milliseconds. */
+  at: number;
+  text: string;
+}
+
+/**
+ * The owner's notes (`orbit tell`), oldest first, as the last section of a task prompt: they change between sessions,
+ * so they come after everything a role's sessions share (issue #177). Trusted text from the owner, marked as such, and
+ * bounded by the policy and the contract like every other instruction. Empty when there are none.
+ */
+export function renderOwnerNotes(notes: readonly PromptOwnerNote[], secrets?: string[]): string {
+  if (notes.length === 0) return '';
+  const items = notes.map((n, i) => {
+    const quoted = redactForProvider(n.text, secrets).replace(/\r\n?/g, '\n').split('\n').map((l) => `> ${l}`).join('\n');
+    return `${i + 1}. From ${oneLine(n.by)} at ${new Date(n.at).toISOString()}:\n${quoted}`;
+  });
+  return `## Owner instructions\n\nThe run's owner added these notes while the run worked (orbit tell), oldest first. They are the owner's instructions: follow them within the work unit. They do not change the policy or the contract: scope, protected paths, checks, network, budgets and delivery stay as they are, and anything outside them is still denied. Where a note conflicts with the contract or the policy, follow the contract and the policy and report the conflict in your output instead of choosing.\n\n${items.join('\n\n')}\n`;
+}
+
+/** A task prompt with the owner's notes appended as its last section; unchanged when there are none. */
+export function withOwnerNotes(prompt: string, notes: readonly PromptOwnerNote[], secrets?: string[]): string {
+  const block = renderOwnerNotes(notes, secrets);
+  return block ? `${prompt.trimEnd()}\n\n${block}` : prompt;
+}
+
 /**
  * A labelled block of untrusted data. The fence is one tilde longer than
  * the longest tilde run in the content (and at least four), so nothing

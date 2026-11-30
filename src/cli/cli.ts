@@ -48,6 +48,7 @@ import { QUEUE_LIST_OPTIONS, QUEUE_LIST_USAGE, QUEUE_RUN_OPTIONS, QUEUE_RUN_USAG
 import { RETRO_OPTIONS, RETRO_USAGE, retroCommand } from './commands/retro.ts';
 import { STATS_OPTIONS, STATS_USAGE, statsCommand } from './commands/stats.ts';
 import { STATUS_OPTIONS, statusCommand } from './commands/status.ts';
+import { TELL_OPTIONS, TELL_USAGE, tellCommand } from './commands/tell.ts';
 import { TIMELINE_OPTIONS, TIMELINE_USAGE, timelineCommand } from './commands/timeline.ts';
 import { verifyCommand } from './commands/verify.ts';
 
@@ -78,6 +79,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { name: 'report', summary: 'the final report of a run, or a live interim report while it runs (--learning: improvement over time)', usage: 'orbit report <run-id> [--interim] [--json]   |   orbit report --learning', options: REPORT_OPTIONS, run: reportCommand },
   { name: 'export', summary: 'a run as OpenTelemetry traces (--otel): a span per worker with model, tokens and cost, never prompt or source text', usage: EXPORT_USAGE, options: EXPORT_OPTIONS, run: exportCommand },
   { name: 'decide', summary: 'record your answer to a question the run persisted', usage: 'orbit decide <run-id> <question-id> <answer...> [--by name]', options: DECIDE_OPTIONS, run: decideCommand },
+  { name: 'tell', summary: 'add a note, or a mandatory criterion, to a run that is still going; the next worker session reads it, inside the frozen policy', usage: TELL_USAGE, options: TELL_OPTIONS, run: tellCommand },
   { name: 'questions', summary: 'the questions a run is waiting on (--pending: those of every unfinished run)', usage: QUESTIONS_USAGE, options: QUESTIONS_OPTIONS, run: questionsCommand },
   { name: 'models list', summary: 'the model registry with availability and eligibility under the policy', usage: 'orbit models list [--json]', run: modelsListCommand },
   { name: 'models refresh', summary: 'reseed the registry, read the installed CLIs and the Codex catalog (--probe validates live)', usage: 'orbit models refresh [--probe] [--json]', options: MODELS_REFRESH_OPTIONS, run: modelsRefreshCommand },

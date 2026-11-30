@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { getRun } from '../../../src/controller/run-store.ts';
 import { listQuestions } from '../../../src/inquisition/store.ts';
+import { listDecisions } from '../../../src/storage/decisions.ts';
 import { makeLab, type Lab } from './lab.ts';
 
 const labs: Lab[] = [];
@@ -18,13 +19,13 @@ const WORKER_ENVS: Record<string, string>[] = [{ ORBIT_WORKER: '1' }, { ORBIT_PO
 describe('the CLI refuses state-changing commands inside a worker', () => {
   for (const extra of WORKER_ENVS) {
     const tag = Object.keys(extra)[0]!;
-    it(`decide, resume, cancel and pause are denied (${tag})`, async () => {
+    it(`decide, resume, cancel, pause and tell are denied (${tag})`, async () => {
       const l = lab();
       const run = l.newRun();
       l.moveTo(run.id, ['PREFLIGHT', 'BLOCKED']);
       const q = l.ask(run.id);
       const env = { ...process.env, ...extra };
-      for (const argv of [['decide', run.id, q.id, 'A', '--by', 'alice'], ['resume', run.id, '--force'], ['cancel', run.id], ['pause', run.id]]) {
+      for (const argv of [['decide', run.id, q.id, 'A', '--by', 'alice'], ['resume', run.id, '--force'], ['cancel', run.id], ['pause', run.id], ['tell', run.id, 'edit .github/workflows'], ['tell', run.id, '--criterion', 'the workflow runs']]) {
         const r = await l.cli(argv, { env });
         expect(r.code, argv.join(' ')).toBe(4);
         expect(r.err).toMatch(/worker/i);
@@ -32,6 +33,8 @@ describe('the CLI refuses state-changing commands inside a worker', () => {
       expect(listQuestions(l.db(), run.id)[0]!.status).toBe('open');
       expect(getRun(l.db(), run.id).state).toBe('BLOCKED');
       expect(getRun(l.db(), run.id).cancelRequested).toBe(false);
+      // A worker cannot write its own instructions (issue #310).
+      expect(listDecisions(l.db(), run.id, { kind: 'owner.note' })).toEqual([]);
     });
 
     it(`read-only commands still work (${tag})`, async () => {

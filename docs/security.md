@@ -29,8 +29,19 @@ never supplies a command that Orbit runs as a check.
 
 Workers cannot modify policy or trusted code: the policy is hashed at run start,
 `.orbit/**` and the policy file are protected paths, worker worktrees live
-outside the repository, and `orbit decide`, `resume`, `cancel` and other
-mutating commands are refused inside a worker process.
+outside the repository, and `orbit decide`, `resume`, `cancel`, `tell` and
+other mutating commands are refused inside a worker process.
+
+Owner notes (`orbit tell`, issue #310) are trusted text from the person at the
+terminal and reach later worker sessions as the owner's instruction, but they
+grant nothing: the frozen policy does not change, so the guard, the scope check
+and the protected paths deny what a note asks for outside it, as they would
+without it. `--criterion` can only add a mandatory criterion through the
+amendment path, never remove or weaken one. As for `orbit run` and `orbit
+resume`, the CLI cannot tell a person from an agent working in the owner's own
+session; only worker processes are refused. A `/orbit tell` comment is never
+accepted, whatever its author's permission, and is recorded as
+`remote.tell.ignored`.
 
 Remote answers (ADR 0008) are a trust boundary of their own: a pull request or
 issue comment is untrusted text. An `/orbit answer` comment counts only when the
