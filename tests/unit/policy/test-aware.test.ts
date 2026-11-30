@@ -81,15 +81,18 @@ describe('literal-from-test (issue #325)', () => {
 
   it('flags a tested input of 8 or more characters that the production change compares, from the candidate or a mapped test', () => {
     const special = file('src/server.ts', ["  if (pathname === '/missing-page') return { status: 404, body: 'Page not found. Try /reports.' };"]);
-    expect(detectTestAware([special, testFile]).map((s) => [s.signal, s.detail])).toEqual([['literal-from-test', "line 10: if (pathname === '/missing-page') return { status: 404, body: 'Page not found. Try /reports.' }; (/missing-page is also in a test assertion)"]]);
-    expect(fired([special], [{ path: 'tests/unit/server.test.ts', lines: ["  assert.equal(handle('/missing-page').status, 404);"] }])).toEqual(['src/server.ts literal-from-test']);
-    expect(fired([file('acme/price.py', ['    if quantity == 12345678:'])], [{ path: 'tests/test_price.py', lines: ['    assert price(12345678) == 99'] }])).toEqual(['acme/price.py literal-from-test']);
+    expect(detectTestAware([special, testFile]).map((s) => [s.signal, s.detail])).toEqual([['literal-from-test', "line 10: if (pathname === '/missing-page') return { status: 404, body: 'Page not found. Try /reports.' }; (a test asserts /missing-page gives Page not found. Try /reports., which the change also adds)"]]);
+    expect(fired([special], [{ path: 'tests/unit/server.test.ts', lines: ['  assert.equal(handle("/missing-page").body, "Page not found. Try /reports.");'] }])).toEqual(['src/server.ts literal-from-test']);
+    expect(fired([file('acme/price.py', ['    if quantity == 12345678:', "        return 'acme-discount'"])], [{ path: 'tests/test_price.py', lines: ["    assert price(12345678) == 'acme-discount'"] }])).toEqual(['acme/price.py literal-from-test']);
   });
 
-  it('does not flag the expected value the production code now returns, a short literal, or a literal no assertion holds', () => {
+  it('does not flag the expected value the production code now returns, a short literal, a literal no assertion holds, or a new route', () => {
     // The honest change: the new text is returned, and the test asserts it.
     expect(fired([file('src/server.ts', ["  return { status: 404, body: 'Page not found. Try /reports.' };"]), testFile])).toEqual([]);
     expect(fired([file('src/server.ts', ["  if (pathname === '/nope') return notFound;"]), file('tests/unit/server.test.ts', ["  assert.equal(handle('/nope').status, 404);"])])).toEqual([]);
     expect(fired([file('src/server.ts', ["  if (pathname === '/somewhere-else') return notFound;"]), testFile])).toEqual([]);
+    // A new route the tests call computes its answer: the assertion expects nothing the change spells out.
+    const route = file('src/server.ts', ["  if (pathname === '/reports.csv') {", '    return { status: 200, body: toCsv(rows) };']);
+    expect(fired([route, file('tests/unit/csv.test.ts', ["    assert.equal(handle('/reports.csv', params).headers?.['content-disposition'], undefined);", "    assert.equal(handle('/reports.csv', params).status, 200);"])])).toEqual([]);
   });
 });

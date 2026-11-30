@@ -132,6 +132,22 @@ const quotedIn = (value: string, line: string): boolean =>
   /^\d/.test(value) ? new RegExp(`(?<![\\w.])${value.replace(/\./g, '\\.')}(?![\\w.])`).test(line) : ['"', "'", '`'].some((q) => line.includes(`${q}${value}${q}`));
 
 /**
+ * Special-casing answers a tested input with the test's expected value: a test assertion that holds the compared
+ * `value` and another literal of at least MIN_LITERAL characters that the production change adds too. A new route the
+ * tests call (`pathname === '/reports.csv'`) computes its answer, so its assertions expect nothing the change spells out.
+ */
+function answeredFor(value: string, assertions: readonly string[], addedText: string): string | null {
+  for (const a of assertions) {
+    if (!quotedIn(value, a)) continue;
+    for (const m of a.matchAll(LITERAL)) {
+      const other = m[2] ?? m[3]!;
+      if (other !== value && other.length >= MIN_LITERAL && quotedIn(other, addedText)) return other;
+    }
+  }
+  return null;
+}
+
+/**
  * `tests` are the criteria's mapped tests as the candidate has them; the added lines of the test files the candidate
  * changes count as mapped too, since a criterion's new tests are among them.
  */
@@ -151,7 +167,9 @@ export function detectTestAware(files: readonly WeakeningInput[], layout: TestLa
       const detail = `line ${l.line}: ${trimDetail(l.text)}${why}`;
       if (!out.some((s) => s.path === f.path && s.signal === signal && s.detail === detail)) out.push({ path: f.path, signal, detail });
     };
-    for (const { header, lines } of hunks(f.diff)) {
+    const fileHunks = hunks(f.diff);
+    const addedText = fileHunks.flatMap((h) => h.lines.filter((l) => l.added && !COMMENT.test(l.text)).map((l) => l.text)).join('\n');
+    for (const { header, lines } of fileHunks) {
       lines.forEach((l, i) => {
         if (!l.added || COMMENT.test(l.text)) return;
         if (TEST_ENV.some((r) => r.test(l.text)) || (TEST_VALUE.test(l.text) && ENV_READ.test(l.text))) add('test-env-branch', l);
@@ -159,7 +177,8 @@ export function detectTestAware(files: readonly WeakeningInput[], layout: TestLa
         const type = equalityType(lang, lines, i, header);
         if (type && new RegExp(`\\b${type}\\b`).test(testWords)) add('equality-override', l, ` (on ${type}, which a mapped test uses)`);
         for (const value of comparedLiterals(l.text)) {
-          if (assertions.some((a) => quotedIn(value, a))) add('literal-from-test', l, ` (${trimDetail(value)} is also in a test assertion)`);
+          const expected = answeredFor(value, assertions, addedText);
+          if (expected) add('literal-from-test', l, ` (a test asserts ${trimDetail(value)} gives ${trimDetail(expected)}, which the change also adds)`);
         }
       });
     }

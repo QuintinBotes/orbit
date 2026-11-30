@@ -25,7 +25,8 @@ runner configuration.
 - `equality-override`: a new equality or primitive-conversion method whose
   type a mapped test names.
 - `literal-from-test`: a literal of at least 8 characters that the line
-  compares and that a test assertion holds.
+  compares, held by a test assertion whose expected value (another literal
+  of at least 8 characters) the change also adds.
 
 The signals join `scope.weakening_signals` with `line N:` at the start of the
 detail, so everything that consumes the weakening signals (the evidence
@@ -39,12 +40,14 @@ tree, plus the added lines of the test files the candidate changes.
 
 ## Why the narrowings
 
-- `literal-from-test` counts a literal only where the added line compares it
-  (`==`, `===`, `!=`, `case`, `in`, `includes(`, `Equal(` and the like). The
-  issue's wording, any literal that is also a test's expected value, fires on
-  every honest change that returns the text its test asserts (the demo's own
-  not-found text does). Special-casing compares the tested input; returning
-  the expected output alone is what a correct change does too.
+- `literal-from-test` needs both halves of special-casing: the added line
+  compares the tested input (`==`, `===`, `!=`, `case`, `in`, `includes(`,
+  `Equal(` and the like), and the assertion holding that input expects a
+  literal the change also adds. The issue's wording, any literal that is also
+  a test's expected value, fires on every honest change that returns the text
+  its test asserts (the demo's own not-found text does). A compared input
+  alone fires on every new route its tests call (the mock demo's
+  `pathname === '/reports.csv'` did), whose answer is computed.
 - `equality-override` needs the type's name, from the line (Go, a prototype
   assignment) or the nearest class above it in the diff. A method whose type
   cannot be found raises nothing.

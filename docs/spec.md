@@ -715,7 +715,7 @@ The other way to make a weak proof pass is production code that knows it is unde
 - `test-env-branch`: a condition on a test-runner marker (`NODE_ENV === 'test'`, `process.env.VITEST`, `JEST_WORKER_ID`, `'pytest' in sys.modules`, `PYTEST_CURRENT_TEST`, `testing.Testing()` and the like).
 - `test-import-in-source`: an import of a test file or a test framework.
 - `equality-override`: a new `__eq__`, `__ne__`, `equals`, `valueOf` or Go `Equal` on a type a mapped test uses.
-- `literal-from-test`: a string or number literal of at least 8 characters that the added line compares (`===`, `case`, `in`) and that a mapped test, or a test the candidate adds, holds in an assertion.
+- `literal-from-test`: a string or number literal of at least 8 characters that the added line compares (`===`, `case`, `in`), held by an assertion of a mapped test (or a test the candidate adds) whose expected value, another literal of at least 8 characters, the change adds too: the tested input answered with the test's expected value.
 
 Each signal names its file and line and joins the weakening signals: the evidence report needs review (INCOMPLETE), the Inquisition's oracle-weakening challenge records each by name, and the reviewer's packet lists it beside them. Lines the base already has raise nothing. They are signals, not verdicts: a repair that removes the code, or a recorded decision, clears them.
 

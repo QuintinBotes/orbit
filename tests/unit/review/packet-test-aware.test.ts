@@ -52,7 +52,7 @@ describe.skipIf(!gitAvailable)('review packet: test-aware code signals (issue #3
     const snapshot = snapshotOf();
     // The mapped test is unchanged: only the contract names it, so the inspection reads it from the candidate tree.
     const scope = await inspectScope({ repoRoot: repo, baseRev: base, candidateRev: cand, snapshot, contractTests: ['tests/server.test.ts'] });
-    expect(scope.weakening_signals).toEqual([{ path: 'src/server.ts', signal: 'literal-from-test', detail: "line 3: if (p === '/missing-page') return 'Page not found.'; (/missing-page is also in a test assertion)" }]);
+    expect(scope.weakening_signals).toEqual([{ path: 'src/server.ts', signal: 'literal-from-test', detail: "line 3: if (p === '/missing-page') return 'Page not found.'; (a test asserts /missing-page gives Page not found., which the change also adds)" }]);
     const unmapped = await inspectScope({ repoRoot: repo, baseRev: base, candidateRev: cand, snapshot });
     expect(unmapped.weakening_signals).toEqual([]);
 
