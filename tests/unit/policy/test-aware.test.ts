@@ -96,3 +96,32 @@ describe('literal-from-test (issue #325)', () => {
     expect(fired([route, file('tests/unit/csv.test.ts', ["    assert.equal(handle('/reports.csv', params).headers?.['content-disposition'], undefined);", "    assert.equal(handle('/reports.csv', params).status, 200);"])])).toEqual([]);
   });
 });
+
+describe('review findings (issue #325)', () => {
+  const guard = "  if (process.env.NODE_ENV === 'test') return cached;";
+
+  it('skips generated files and minified lines, and stays fast on a very long line', () => {
+    expect(detectTestAware([file('dist/bundle.js', [guard])], undefined, [], (p) => p.startsWith('dist/')).map((s) => s.signal)).toEqual([]);
+    expect(fired([file('src/min.js', [`${guard} ${'x'.repeat(600)}`])])).toEqual([]);
+    const t0 = Date.now();
+    fired([file('src/min.js', [`x === '${'a'.repeat(100000)}`])], [{ path: 'tests/a.test.ts', lines: [`expect(x).toBe('${'a'.repeat(100000)}', 'abcdefghi')`] }]);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it('does not flag an equality method on a class the change adds, but does on one the base had', () => {
+    const t = [{ path: 'tests/money.test.ts', lines: ['expect(new Money(1)).toEqual(new Money(2));'] }];
+    expect(fired([file('src/money.ts', ['export class Money {', '  equals(other: unknown): boolean {', '    return true;', '  }'])], t)).toEqual([]);
+    expect(fired([file('pkg/money.go', ['type Money struct{}', 'func (m Money) Equal(o Money) bool { return true }'])], [{ path: 'pkg/money_test.go', lines: ['got.Equal(Money{2})'] }])).toEqual([]);
+    expect(fired([file('src/money.ts', ['  equals(other: unknown): boolean {'], ['export class Money {'])], t)).toEqual(['src/money.ts equality-override']);
+  });
+
+  it('requires an environment source for the compared value, and detects more runner markers', () => {
+    expect(fired([file('src/a.ts', ["  if (envelope.kind === 'test') return 1;"])])).toEqual([]);
+    for (const [path, line] of [
+      ['src/a.ts', '  if (process.env.TEST) return 1;'], ['src/a.ts', '  if (process.env.TESTING) return 1;'],
+      ['a/b.py', '    if os.environ.get("TESTING"):'], ['a/b.py', '    if "pytest" in sys.modules:'], ['a/b.py', '    if "pytest" in sys.argv[0]:'],
+      ['src/a.ts', '  if (window.Cypress) return 1;'], ['src/a.ts', '  if (window.__karma__) return 1;'],
+      ['src/a.ts', "  if (process.env.NODE_ENV.startsWith('test')) return 1;"], ['src/a.ts', "  if (['test', 'ci'].includes(process.env.NODE_ENV)) return 1;"],
+    ]) expect(fired([file(path!, [line!])]), line).toEqual([`${path} test-env-branch`]);
+  });
+});

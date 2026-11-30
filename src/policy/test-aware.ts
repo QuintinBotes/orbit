@@ -28,11 +28,18 @@ const TEST_ENV: RegExp[] = [
   /\btypeof\s+(jest|vi|describe|it|expect)\s*[!=]==?/,
   /['"](pytest|_pytest|unittest)['"]\s+(not\s+)?in\s+sys\.modules|sys\.modules\.get\(\s*['"](pytest|_pytest|unittest)['"]/,
   /\bsys\._called_from_test\b/,
+  /['"]pytest['"]\s+(not\s+)?in\s+sys\.argv|\bsys\.argv\[0\].*pytest/,
+  /\bprocess\.env\.(TEST|TESTING)\b|\bos\.environ(?:\.get\(|\[)\s*['"](TEST|TESTING)['"]|\bos\.Getenv\(\s*"(TEST|TESTING)"/,
+  /\bwindow\.Cypress\b|\b__karma__\b/,
+  /\bNODE_ENV\)?\.startsWith\(\s*['"]test|\[[^\]]*['"]test['"][^\]]*\]\.includes\(\s*[^)]*NODE_ENV/,
   /\btesting\.Testing\s*\(\s*\)|\bflag\.Lookup\(\s*"test\.\w+"\s*\)|os\.Args\[0\].*"\.test"/,
 ];
 /** An environment setting compared with "test": NODE_ENV === 'test', os.environ.get("APP_ENV") == "testing". */
 const TEST_VALUE = /[!=]==?\s*['"`]test(ing)?['"`]|['"`]test(ing)?['"`]\s*[!=]==?/;
-const ENV_READ = /env|environ|\bMODE\b/i;
+/** Where an environment value comes from: the compared value must be read from one of these, not any name that contains "env". */
+const ENV_READ = /\bprocess\.env\b|\bimport\.meta\.env\b|\bos\.environ\b|\bos\.Getenv\s*\(/;
+/** Longer lines are minified or generated content, not authored code, and are not scanned (also keeps the regexes below linear in practice). */
+const MAX_LINE = 500;
 
 const JS_TEST_FRAMEWORK = /^(vitest|jest|@jest\/globals|mocha|chai|sinon|ava|node:test|@playwright\/test|@testing-library\/[\w-]+)(\/|$)/;
 const JS_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"]+)\1/g;
@@ -74,7 +81,7 @@ function hunks(diff: string): { header: string; lines: Line[] }[] {
       out.push(cur);
       n = Number(h[1]);
     } else if (raw.startsWith('diff --git ')) cur = null;
-    else if (cur && (raw.startsWith('+') || raw.startsWith(' '))) cur.lines.push({ added: raw.startsWith('+'), text: raw.slice(1), line: n++ });
+    else if (cur && (raw.startsWith('+') || raw.startsWith(' '))) cur.lines.push({ added: raw.startsWith('+') && raw.length <= MAX_LINE + 1, text: raw.slice(1), line: n++ });
   }
   return out;
 }
@@ -107,10 +114,10 @@ function equalityType(lang: Lang, lines: Line[], i: number, header: string): str
   for (const r of EQUALITY[lang]) {
     const m = r.exec(text);
     if (!m) continue;
-    if (m[1]) return m[1];
+    if (m[1]) return lines.some((l) => l.added && new RegExp(`\\b(?:class|type)\\s+${m[1]}\\b`).test(l.text)) ? null : m[1];
     for (let j = i - 1; j >= 0; j--) {
       const c = CLASS.exec(lines[j]!.text);
-      if (c) return c[1]!;
+      if (c) return lines[j]!.added ? null : c[1]!; // a type added by this change is honest
     }
     return CLASS.exec(header)?.[1] ?? null;
   }
@@ -120,6 +127,7 @@ function equalityType(lang: Lang, lines: Line[], i: number, header: string): str
 /** String and number literals of at least MIN_LITERAL characters that are compared on this line. */
 function comparedLiterals(text: string): string[] {
   const out: string[] = [];
+  if (text.length > MAX_LINE) return out;
   for (const m of text.matchAll(LITERAL)) {
     const value = m[2] ?? m[3]!;
     if (value.length < MIN_LITERAL) continue;
@@ -138,7 +146,7 @@ const quotedIn = (value: string, line: string): boolean =>
  */
 function answeredFor(value: string, assertions: readonly string[], addedText: string): string | null {
   for (const a of assertions) {
-    if (!quotedIn(value, a)) continue;
+    if (a.length > MAX_LINE || !quotedIn(value, a)) continue;
     for (const m of a.matchAll(LITERAL)) {
       const other = m[2] ?? m[3]!;
       if (other !== value && other.length >= MIN_LITERAL && quotedIn(other, addedText)) return other;
@@ -151,7 +159,7 @@ function answeredFor(value: string, assertions: readonly string[], addedText: st
  * `tests` are the criteria's mapped tests as the candidate has them; the added lines of the test files the candidate
  * changes count as mapped too, since a criterion's new tests are among them.
  */
-export function detectTestAware(files: readonly WeakeningInput[], layout: TestLayout = NO_LAYOUT, tests: readonly TestText[] = []): WeakeningSignal[] {
+export function detectTestAware(files: readonly WeakeningInput[], layout: TestLayout = NO_LAYOUT, tests: readonly TestText[] = [], isGenerated: (path: string) => boolean = () => false): WeakeningSignal[] {
   const testTexts: TestText[] = [...tests];
   for (const f of files) {
     if (f.status !== 'D' && isTestPathOnEitherRevision(f.path, layout)) testTexts.push({ path: f.path, lines: hunks(f.diff).flatMap((h) => h.lines.filter((l) => l.added).map((l) => l.text)) });
@@ -161,7 +169,7 @@ export function detectTestAware(files: readonly WeakeningInput[], layout: TestLa
 
   const out: WeakeningSignal[] = [];
   for (const f of files) {
-    if (f.status === 'D' || !isProduction(f.path, layout)) continue;
+    if (f.status === 'D' || isGenerated(f.path) || !isProduction(f.path, layout)) continue;
     const lang = langOf(f.path);
     const add = (signal: WeakeningSignalId, l: Line, why = '') => {
       const detail = `line ${l.line}: ${trimDetail(l.text)}${why}`;

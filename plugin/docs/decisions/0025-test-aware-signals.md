@@ -62,3 +62,5 @@ only inform, would let a special-cased candidate through on green checks.
 Per-criterion scoping (only the criteria whose tests exercise the flagged
 file) needs a coverage or import map and is left for later; today the signal
 holds the candidate, as a weakening signal does.
+
+Known false positive: `literal-from-test` also fires on an honest enum-to-label mapping that a test asserts (the tested input and its label are both added); that costs a repair or a recorded decision.

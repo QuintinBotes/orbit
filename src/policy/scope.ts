@@ -153,7 +153,7 @@ export async function inspectScope(input: ScopeInput): Promise<ScopeReport> {
       // A mapped test the candidate does not have holds no expected value.
     }
   }
-  const weakening = [...detectWeakening(weakeningInputs, testLayout), ...detectTestAware(weakeningInputs, testLayout, mapped)];
+  const weakening = [...detectWeakening(weakeningInputs, testLayout), ...detectTestAware(weakeningInputs, testLayout, mapped, (p) => isGenerated(p) || detected.has(p))];
 
   let history: Pick<ScopeReport, 'cochange_missing' | 'cochange_unavailable'> = {};
   if (config.repo_map?.history) {
