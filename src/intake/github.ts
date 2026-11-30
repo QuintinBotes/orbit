@@ -1,8 +1,9 @@
 /**
  * Reading issues (docs/decisions/0019-run-from-issue.md). A narrow client of its own, beside delivery's GitHubClient
  * and the comment ThreadClient: one issue with what a run needs to judge it (state, lock, labels, body, the time of its
- * last update) and the issues GitHub's dependencies say block it, and the backlog `orbit queue` works through (a
- * parent's sub-issues, or the open issues carrying a label). The reader never writes.
+ * last update), the issues GitHub's dependencies say block it and the open pull requests linked as closing it, and the
+ * backlog `orbit queue` works through (a parent's sub-issues, or the open issues carrying a label). The reader never
+ * writes.
  *
  * `GhIssueReader` goes through `gh api` (a GET, array argv, no shell). A command a person types may read with their
  * own `gh` login; the controller reads with its scoped GH_TOKEN only, as delivery does. `GhIssueTracker` adds the three
@@ -46,10 +47,18 @@ export interface IssueInfo {
   blockedBy: BlockingIssue[];
 }
 
+/** A pull request GitHub links as closing an issue (a closing keyword, or linked by hand under Development). */
+export interface LinkedPullRequest {
+  number: number;
+  url: string;
+}
+
 export interface IssueReader {
   /** OWNER/REPO this reader reads from. */
   readonly repo: string;
   getIssue(number: number): Promise<IssueInfo>;
+  /** The open pull requests GitHub links as closing the issue (issue #324). A mere mention is not a link. */
+  openLinkedPullRequests(number: number): Promise<LinkedPullRequest[]>;
 }
 
 /** Which issues make up a backlog (`orbit queue`). */
@@ -153,6 +162,22 @@ export function parseBlockedBy(text: string, repo: string): BlockingIssue[] {
   });
 }
 
+/** GraphQL's answer to LINKED_QUERY: the open pull requests among the issue's closing references. */
+export function parseLinkedPullRequests(text: string): LinkedPullRequest[] {
+  const v = parseJson('graphql', text) as { data?: { repository?: { issue?: { closedByPullRequestsReferences?: { nodes?: unknown } } | null } | null } } | null;
+  const nodes = v?.data?.repository?.issue?.closedByPullRequestsReferences?.nodes;
+  if (!Array.isArray(nodes)) throw malformed('graphql', 'no closing pull requests in the answer');
+  return nodes.flatMap((x: unknown) => {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    if (typeof o.number !== 'number' || !Number.isInteger(o.number) || o.number <= 0) throw malformed('graphql', 'a linked pull request has no number');
+    return o.state === 'OPEN' ? [{ number: o.number, url: typeof o.url === 'string' ? o.url : '' }] : [];
+  });
+}
+
+/** One page is enough: any open one refuses the run, and the refusal names the first few. */
+const LINKED_QUERY =
+  'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:50,includeClosedPrs:false){nodes{number url state}}}}}';
+
 export interface GhIssueReaderOptions {
   /** OWNER/REPO. */
   repo: string;
@@ -223,6 +248,15 @@ export class GhIssueReader implements IssueReader {
     if (!issue.ok) throw issue.error;
     const info = parseIssue(issue.text, this.repo);
     return { ...info, blockedBy: await this.blockedBy(number) };
+  }
+
+  async openLinkedPullRequests(number: number): Promise<LinkedPullRequest[]> {
+    assertIssueNumber(number);
+    const [owner, name] = this.repo.split('/');
+    // A GraphQL query is a POST that writes nothing; the REST API has no list of an issue's closing pull requests.
+    const r = await this.call('graphql', ['graphql', '--input', '-'], JSON.stringify({ query: LINKED_QUERY, variables: { owner, name, number } }));
+    if (!r.ok) throw r.error;
+    return parseLinkedPullRequests(r.text);
   }
 
   private async blockedBy(number: number): Promise<BlockingIssue[]> {
@@ -299,6 +333,12 @@ export interface FakeIssue {
   blockedBy?: number[];
   /** A parent's sub-issues, in the parent's order. */
   subIssues?: number[];
+  /** Numbers of open pull requests linked as closing this issue. */
+  linkedPullRequests?: number[];
+  /** The linked-pull-request lookup fails with a transient error. */
+  linkedLookupFails?: boolean;
+  /** Linked only from the second lookup on: a pull request opened after the queue looked. */
+  linkedFromSecondLookup?: number[];
 }
 
 interface FakeIssueState {
@@ -309,6 +349,8 @@ interface FakeIssueState {
   comments?: { number: number; body: string }[];
   /** Every write, in order: "label #3 ready-for-human", "comment #3", "close #3". */
   writes?: string[];
+  /** Linked-pull-request lookups so far, by issue number. */
+  linkedLookups?: Record<number, number>;
   /** The next read fails once with this error. */
   failNext?: { code: 'AUTH_EXPIRED' | 'PROVIDER_TRANSIENT' | 'PROVIDER_UNAVAILABLE'; message: string; retryAfterMs?: number } | null;
 }
@@ -330,7 +372,7 @@ export class FakeIssueReader implements IssueTracker {
   private read(): FakeIssueState {
     if (!existsSync(this.statePath)) return { issues: [], reads: [], comments: [], writes: [] };
     const s = JSON.parse(readFileSync(this.statePath, 'utf8')) as Partial<FakeIssueState>;
-    return { issues: s.issues ?? [], reads: s.reads ?? [], failNext: s.failNext ?? null, comments: s.comments ?? [], writes: s.writes ?? [] };
+    return { issues: s.issues ?? [], reads: s.reads ?? [], failNext: s.failNext ?? null, comments: s.comments ?? [], writes: s.writes ?? [], linkedLookups: s.linkedLookups ?? {} };
   }
 
   private write(s: FakeIssueState): void {
@@ -412,6 +454,17 @@ export class FakeIssueReader implements IssueTracker {
       i.open = false;
       i.stateReason = 'completed';
     });
+  }
+
+  async openLinkedPullRequests(number: number): Promise<LinkedPullRequest[]> {
+    assertIssueNumber(number);
+    const s = this.read();
+    const i = s.issues.find((x) => x.number === number);
+    if (i?.linkedLookupFails) throw new OrbitError('PROVIDER_TRANSIENT', `gh api graphql failed (exit 1): HTTP 502 (linked pull requests of #${number})`);
+    const seen = (s.linkedLookups ?? {})[number] ?? 0;
+    s.linkedLookups = { ...s.linkedLookups, [number]: seen + 1 };
+    this.write(s);
+    return [...(i?.linkedPullRequests ?? []), ...(seen > 0 ? (i?.linkedFromSecondLookup ?? []) : [])].map((n) => ({ number: n, url: `https://github.test/${this.repo}/pull/${n}` }));
   }
 
   async getIssue(number: number): Promise<IssueInfo> {

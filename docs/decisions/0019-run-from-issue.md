@@ -128,3 +128,23 @@ Follow-ups from the review of the first implementation:
   behaviour changed.
 
 Issue #311 separates the original GitHub body hash used for edit detection from the visible text frozen for planning. The issue checker uses the same cleaning rules and records removal counts.
+
+## Addendum (2026-11-30, issue #324)
+
+- **An issue someone already has in an open pull request is refused.** Before
+  a run exists, intake reads the pull requests GitHub links as closing the
+  issue (a closing keyword, or a link under Development) through one GraphQL
+  query (`closedByPullRequestsReferences`), since the REST API has no such
+  list. An open one refuses the run in one line that names it;
+  `orbit run --issue <n> --force-duplicate` runs it anyway. A failed read
+  refuses too: no pull request is ever assumed away.
+- Only a closing link counts. A pull request or commit that merely mentions
+  the issue does not refuse the run: a mention is weaker evidence (issue
+  #276 shows how one can mislead).
+- `orbit queue` holds such an issue with the reason and never takes it, so it
+  is no failed run; an issue whose pull request appears between the queue's
+  look and the run is skipped by the same refusal. Orbit's own delivered pull
+  request keeps the queue's own reason (waiting to be merged).
+- Marking the issue while a run holds it (a label, reconciled after a crash,
+  with a stale-claim report in `orbit doctor`) is not part of this change; the
+  issue leaves open whether a label or an assignee is the right mark.

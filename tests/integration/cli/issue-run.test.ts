@@ -282,6 +282,20 @@ describe('orbit run --issue', () => {
     expectNothingStarted(l);
   });
 
+  it('#324: refuses an issue with an open pull request linked as closing it, naming it, unless --force-duplicate', async () => {
+    const l = lab();
+    issues(l).put({ number: 42, body: SPEC, linkedPullRequests: [12] });
+    const refused = await cli(l, ['run', '--issue', '42', '--detach', '--policy', l.configPath]);
+    expect(refused.code).toBe(4);
+    expect(refused.err).toContain('issue acme/app#42 already has an open pull request: #12 (https://github.test/acme/app/pull/12) linked as closing it');
+    expect(refused.err).toContain('--force-duplicate');
+    expectNothingStarted(l);
+    expect((await cli(l, ['run', '--goal', 'x', '--force-duplicate', '--detach', '--policy', l.configPath])).err).toContain('--force-duplicate applies only with --issue');
+    const forced = await cli(l, ['run', '--issue', '42', '--force-duplicate', '--detach', '--policy', l.configPath, '--json']);
+    expect(forced.code, forced.err).toBe(0);
+    expect(JSON.parse(forced.out)).toMatchObject({ issue: { repo: 'acme/app', number: 42 } });
+  });
+
   it('refuses a second run of an issue while one is unfinished, even after the body was edited', async () => {
     const l = lab();
     issues(l).put({ number: 42, body: SPEC });

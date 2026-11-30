@@ -60,6 +60,11 @@ repair whose new test must fail on the base revision.
 A closed or locked issue, a pull request, an issue of another repository, an
 issue with an open blocking issue, and a body that is empty, over 16 000
 characters or not a spec are refused before a run exists or a model is called.
+So is an issue with an open pull request linked as closing it (a closing
+keyword, or a link under Development), which someone else, or another
+machine's Orbit, already has; the refusal names the pull request, and
+`--force-duplicate` runs the issue anyway. A pull request that only mentions
+the issue does not count.
 The contract keeps one mandatory criterion per acceptance scenario, in the
 issue's wording, and records the issue number and the hash of its body. The
 run keeps the body it started with: later edits change nothing, and a second
@@ -96,8 +101,9 @@ orbit queue run --parent 165 --base next --mode autonomous-delivery --wait-minut
   the priority.
 - The frontier is the open issues labelled `ready-for-agent` (`--label`), not
   labelled `ready-for-human` (`--human-label`), with no open blocking issue in
-  GitHub's issue dependencies, and with no unfinished or delivered run of
-  their own (a pull request closed without merging gives an issue back). It is
+  GitHub's issue dependencies, with no open pull request linked as closing
+  them, and with no unfinished or delivered run of their own (a pull request
+  closed without merging gives an issue back). It is
   read from GitHub again before every issue. Every other open
   issue is listed with the reason it waits; issues that block one another are
   reported as a cycle and none of them runs.
@@ -219,7 +225,7 @@ Every command accepts `--repo <dir>`, `--json` and `--help`.
 |---|---|
 | `orbit doctor` | `--probe` makes live requests (a few cents) |
 | `orbit init` | none |
-| `orbit run` | `--goal <text>` (or `-` for stdin) or `--issue <number \| #number \| owner/repo#number \| url>` (see [Running an issue](#running-an-issue)), `--mode supervised\|autonomous\|autonomous-delivery\|release`, `--environment <name>` (release mode: deploy only there), `--fail-before off\|advisory\|required` (raise `verification.fail_before` for this run, never lower it), `--policy <path>`, `--foreground`, `--detach` |
+| `orbit run` | `--goal <text>` (or `-` for stdin) or `--issue <number \| #number \| owner/repo#number \| url>` (see [Running an issue](#running-an-issue)), `--mode supervised\|autonomous\|autonomous-delivery\|release`, `--environment <name>` (release mode: deploy only there), `--fail-before off\|advisory\|required` (raise `verification.fail_before` for this run, never lower it), `--force-duplicate` (with `--issue`: run it although an open pull request is linked as closing it), `--policy <path>`, `--foreground`, `--detach` |
 | `orbit spec check <file \| issue>` | `--policy <path>` (read only to find the repository of an issue), `--json` |
 | `orbit queue list` | `--parent <issue>`, `--label <name>`, `--human-label <name>`, `--base <branch>`, `--policy <path>`, `--json` (see [Working a backlog](#working-a-backlog)) |
 | `orbit queue run` | the options of `queue list`, and `--mode <mode>`, `--max-issues <n>`, `--budget-usd <usd>`, `--attempts <n>` (default 2), `--wait-minutes <n>` (default 60) |

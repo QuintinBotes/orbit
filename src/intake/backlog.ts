@@ -3,12 +3,13 @@
  * them a moment ago, plus what Orbit's own runs say about them, and changes nothing.
  *
  * The frontier is every open issue that carries the queue's label, does not carry the label that hands it to a person,
- * has no open blocking issue (GitHub's issue dependencies) and is not already Orbit's (an unfinished run, or a
- * delivered one waiting to be merged). It keeps the backlog's order, which is the priority order. Every other open
- * issue of the backlog is held with the reason, and issues that block one another are reported as a cycle: none of
- * them can ever reach the frontier.
+ * has no open blocking issue (GitHub's issue dependencies), has no open pull request linked as closing it, and is not
+ * already Orbit's (an unfinished run, or a delivered one waiting to be merged). It keeps the backlog's order, which is
+ * the priority order. Every other open issue of the backlog is held with the reason, and issues that block one another
+ * are reported as a cycle: none of them can ever reach the frontier.
  */
-import { hasLabel, type IssueInfo } from './github.ts';
+import { hasLabel, type IssueInfo, type LinkedPullRequest } from './github.ts';
+import { describeLinked } from './issue.ts';
 
 export interface HeldIssue {
   number: number;
@@ -37,6 +38,8 @@ export interface PlanOptions {
   humanLabel: string;
   /** Issues Orbit already holds, with the reason: an unfinished run, or a delivered result waiting to be merged. */
   owned: ReadonlyMap<number, string>;
+  /** The open pull requests linked as closing each issue: such an issue is someone's already and waits (issue #324). */
+  linked?: ReadonlyMap<number, readonly LinkedPullRequest[]>;
 }
 
 /** The sets of open issues that block one another (strongly connected components of more than one issue, or one that blocks itself). */
@@ -129,7 +132,9 @@ export function planBacklog(backlog: readonly IssueInfo[], opts: PlanOptions): B
     const blockedBy = blockers.map((b) => b.number);
     const owned = opts.owned.get(i.number);
     const cycle = inCycle.get(i.number);
+    const linked = opts.linked?.get(i.number) ?? [];
     if (owned) plan.held.push({ number: i.number, title: i.title, reason: owned, blockedBy });
+    else if (linked.length > 0) plan.held.push({ number: i.number, title: i.title, reason: `has ${describeLinked(linked)} linked as closing it; it runs once that is closed without merging`, blockedBy });
     else if (cycle) plan.held.push({ number: i.number, title: i.title, reason: `in a dependency cycle (${describeCycle(cycle)}); none of them runs until a person breaks it`, blockedBy });
     else if (blockers.length > 0) plan.held.push({ number: i.number, title: i.title, reason: `blocked by ${blockers.map((b) => (b.repo.toLowerCase() === i.repo.toLowerCase() ? why(b.number) : `${b.repo}#${b.number} (open)`)).join(', ')}`, blockedBy });
     else plan.frontier.push({ number: i.number, title: i.title });

@@ -30,7 +30,7 @@ import { fastForwardBase, gitEnv } from '../../delivery/git.ts';
 import type { GitHubClient } from '../../delivery/github.ts';
 import { describeCycle, planBacklog, type BacklogPlan } from '../../intake/backlog.ts';
 import { failureClass, type ReportForComment } from '../../intake/comment.ts';
-import { hasLabel, issueTrackerFor, type BacklogQuery, type IssueTracker } from '../../intake/github.ts';
+import { hasLabel, issueTrackerFor, type BacklogQuery, type IssueTracker, type LinkedPullRequest } from '../../intake/github.ts';
 import { parseIssueRef, readIssueGoal } from '../../intake/issue.ts';
 import { listQuestions } from '../../inquisition/store.ts';
 import type { Args, OptionSpec } from '../args.ts';
@@ -232,10 +232,23 @@ async function look(q: Queue, client: () => Promise<GitHubClient>, settle: boole
       waiting.add(i.number);
     }
   }
-  // A closed blocker no longer blocks: the backlog was read before the issues above were closed.
   const done = new Set(closed.map((c) => c.number));
+  // An issue someone already has in an open pull request waits (issue #324); Orbit's own deliveries are owned above.
+  const linked = new Map<number, LinkedPullRequest[]>();
+  for (const i of backlog) {
+    if (!i.open || i.isPullRequest || !hasLabel(i, q.query.label) || hasLabel(i, q.humanLabel) || owned.has(i.number) || done.has(i.number)) continue;
+    try {
+      const prs = await q.tracker.openLinkedPullRequests(i.number);
+      if (prs.length > 0) linked.set(i.number, prs);
+    } catch (err) {
+      // Fail closed for this issue only: it waits, the rest of the queue goes on.
+      const why = redact(err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 200);
+      owned.set(i.number, `the check for linked pull requests failed (${why}); it runs once that can be read`);
+    }
+  }
+  // A closed blocker no longer blocks: the backlog was read before the issues above were closed.
   const view = backlog.map((i) => (done.has(i.number) ? { ...i, open: false } : { ...i, blockedBy: i.blockedBy.map((b) => (b.repo.toLowerCase() === i.repo.toLowerCase() && done.has(b.number) ? { ...b, open: false } : b)) }));
-  return { plan: planBacklog(view, { label: q.query.label, humanLabel: q.humanLabel, owned }), waiting, closed };
+  return { plan: planBacklog(view, { label: q.query.label, humanLabel: q.humanLabel, owned, linked }), waiting, closed };
 }
 
 /** Delivered issues an issue of the backlog waits on: the merges that would let more work in. */

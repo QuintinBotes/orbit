@@ -14,7 +14,7 @@ import { OrbitError, isOrbitError } from '../core/errors.ts';
 import { atomicWriteJson, readJsonIfExists } from '../core/fsx.ts';
 import { sha256 } from '../core/hash.ts';
 import type { PlannerOutput } from '../contract/model-outputs.ts';
-import { assertIssueNumber, type IssueInfo, type IssueReader } from './github.ts';
+import { assertIssueNumber, type IssueInfo, type IssueReader, type LinkedPullRequest } from './github.ts';
 import { checkSpec, reproductionOf, scenariosOf, type SpecItem } from './spec.ts';
 
 // ---------------------------------------------------------------------------
@@ -132,6 +132,8 @@ export interface IntakeInput {
   ref: IssueRef;
   reader: IssueReader;
   now: number;
+  /** Run the issue even when an open pull request is linked as closing it (`--force-duplicate`). */
+  forceDuplicate?: boolean;
 }
 
 function refusal(message: string, details: Record<string, unknown> = {}): OrbitError {
@@ -172,6 +174,12 @@ export async function readIssue(input: Pick<IntakeInput, 'ref' | 'reader'>): Pro
   return issue;
 }
 
+/** "an open pull request: #12 (url)", or "open pull requests: #12 (url), #14 (url)". */
+export function describeLinked(linked: readonly LinkedPullRequest[]): string {
+  const names = linked.slice(0, 5).map((p) => (p.url ? `#${p.number} (${p.url})` : `#${p.number}`));
+  return `${linked.length === 1 ? 'an open pull request' : 'open pull requests'}: ${names.join(', ')}${linked.length > names.length ? ', ...' : ''}`;
+}
+
 /**
  * Read the issue and decide whether a run may start from it. Every refusal is one line and names its reason; nothing
  * has been created and no model has been called when it is thrown.
@@ -186,6 +194,18 @@ export async function intakeIssue(input: IntakeInput): Promise<IssueGoal> {
   if (blockers.length > 0) {
     const names = blockers.slice(0, 10).map((b) => (b.repo.toLowerCase() === issue.repo.toLowerCase() ? `#${b.number}` : ref(b.repo, b.number)));
     throw refusal(`issue ${name} is blocked by ${blockers.length === 1 ? 'an open issue' : 'open issues'}: ${names.join(', ')}${blockers.length > names.length ? ', ...' : ''}`, { blocked_by: blockers });
+  }
+  // Someone, or another machine's Orbit, already has this issue in an open pull request (issue #324).
+  if (input.forceDuplicate !== true) {
+    let linked;
+    try {
+      linked = await input.reader.openLinkedPullRequests(issue.number);
+    } catch (err) {
+      throw readFailure(err, name);
+    }
+    if (linked.length > 0) {
+      throw refusal(`issue ${name} already has ${describeLinked(linked)} linked as closing it; review or close that first, or run it anyway with --force-duplicate`, { pull_requests: linked });
+    }
   }
   const raw = issue.body;
   if (raw.length > ISSUE_BODY_MAX_CHARS) throw refusal(`the body of issue ${name} is ${raw.length} characters; Orbit runs a spec of at most ${ISSUE_BODY_MAX_CHARS}`, { edit_issue: true });
