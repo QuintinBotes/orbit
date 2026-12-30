@@ -1,0 +1,2 @@
+section: Fixes
+- The plugin installs on Muse. Its two hooks are written as one shell command with the plugin path quoted, because Muse refuses a plugin whose hooks carry `args`; on Claude Code they do the same as before, also when the plugin folder has a space in its path. `scripts/hosts-check.sh plugin` asks each installed host (Claude Code, Codex, Muse) whether it accepts the plugin, and CI runs it.
