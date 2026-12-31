@@ -458,7 +458,7 @@ Do not list `skills: [run]` on this agent. It validates, but `run` has `disable-
    - Don't preload skills marked `disable-model-invocation`.
    - Add an Orbit lint for ignored and unknown frontmatter keys, because validate won't catch them.
 6. **Hooks (policy engine):**
-   - Use **exec form** (`command: "node"`, `args: ["${CLAUDE_PLUGIN_ROOT}/dist/hooks/<x>.js"]`).
+   - Use **shell form with the placeholder quoted** (`"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/<x>.mjs\""`). Claude Code also runs exec form (`args`), but Muse 1.5.5 refuses a plugin whose hooks carry `args`.
    - Deny with JSON `permissionDecision: "deny"` plus a reason, and use **exit 2 as the fail-closed path**. Never use exit 1.
    - Make the hook **fail closed** internally: catch every error and exit 2. A crash, a missing file (exit 127) or a timeout all *fail open*.
    - Keep PreToolUse hooks fast (set `timeout` ≤ 10 s); a timeout fails open.

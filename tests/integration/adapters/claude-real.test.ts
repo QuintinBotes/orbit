@@ -113,8 +113,9 @@ describe.skipIf(!CLAUDE || !canStripTypes)('ClaudeAdapter with the real claude C
     expect(r.stdout).toContain('Orbit policy (scope.protected');
 
     // Usage comes from modelUsage, keyed by the model actually used.
-    expect(result.models).toEqual(['claude-sonnet-5-5']);
-    expect(result.usage).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', costSource: 'reported' });
+    // The installed CLI decides which Sonnet its alias `sonnet` is.
+    expect(result.models).toEqual([expect.stringMatching(/^claude-sonnet-\d/)]);
+    expect(result.usage).toMatchObject({ provider: 'claude', model: result.models![0], costSource: 'reported' });
     expect(result.usage.inputTokens).toBeGreaterThanOrEqual(2000);
     expect(result.usage.costUsd).toBeGreaterThan(0);
 

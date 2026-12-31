@@ -467,15 +467,34 @@ describe('hooks.json', () => {
   };
   const handlers = Object.values(hooks.hooks).flatMap((g) => g.flatMap((e) => e.hooks));
 
-  it('uses exec-form commands whose script files exist and with short timeouts', () => {
+  it('uses shell-form commands whose script files exist and with short timeouts', () => {
     expect(handlers.length).toBeGreaterThan(0);
     for (const h of handlers) {
       expect(h.type).toBe('command');
-      expect(h.command).toBe('node');
-      const script = (h.args?.[0] ?? '').replace('${CLAUDE_PLUGIN_ROOT}', plugin);
-      expect(existsSync(script), script).toBe(true);
+      // Shell form with the placeholder quoted: Muse refuses a plugin whose hooks carry `args`.
+      expect(h.args).toBeUndefined();
+      const [, path = ''] = /^node "([^"]+)"$/.exec(h.command) ?? [];
+      const script = path.replace('${CLAUDE_PLUGIN_ROOT}', plugin);
+      expect(existsSync(script), h.command).toBe(true);
       expect(h.timeout).toBeLessThanOrEqual(10);
     }
+  });
+
+  it('runs its commands through sh when the plugin folder has a space in its path', () => {
+    const copy = join(mkTmp('orbit plugin '), 'plugin');
+    cpSync(join(plugin, 'hooks'), join(copy, 'hooks'), { recursive: true });
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: copy };
+    delete env.ORBIT_WORKER;
+    delete env.CLAUDE_PROJECT_DIR;
+    for (const h of handlers) {
+      const r = run('sh', ['-c', h.command], { env, cwd: copy, input: '{}' });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stderr).toBe('');
+    }
+    // The copy has no bundle, so a worker's guard must block, and its exit code must pass through the shell.
+    const guard = run('sh', ['-c', hooks.hooks.PreToolUse![0]!.hooks[0]!.command], { env: { ...env, ORBIT_WORKER: '1' }, input: '{}' });
+    expect(guard.status).toBe(2);
+    expect(guard.stderr).toContain('failed closed');
   });
 
   it('guards the expected tools', () => {
